@@ -1,0 +1,1896 @@
+{
+  "device": "annibale",
+  "stock_release": "OS4.0.6.0.XPKCNXM",
+  "scope": "stock normal-boot inventory, including optional variants",
+  "source_report": "r51-source-name-coverage.json",
+  "source_report_sha256": "3021ef05f743eed7d9a66fb47ad4ba738086c11514e6246a3728806cc5c24799",
+  "modules": [
+    {
+      "name": "6lowpan"
+    },
+    {
+      "name": "8021q"
+    },
+    {
+      "name": "9pnet"
+    },
+    {
+      "name": "9pnet_fd"
+    },
+    {
+      "name": "adsp_loader_dlkm"
+    },
+    {
+      "name": "adsp_sleepmon"
+    },
+    {
+      "name": "altmode_glink"
+    },
+    {
+      "name": "aqc111"
+    },
+    {
+      "name": "arm_smmu"
+    },
+    {
+      "name": "asix"
+    },
+    {
+      "name": "audio_pkt_dlkm"
+    },
+    {
+      "name": "audio_prm_dlkm"
+    },
+    {
+      "name": "audpkt_ion_dlkm"
+    },
+    {
+      "name": "aw882xx_dlkm"
+    },
+    {
+      "name": "ax88179_178a"
+    },
+    {
+      "name": "bam_dma"
+    },
+    {
+      "name": "bcl_pmic5"
+    },
+    {
+      "name": "bcl_soc"
+    },
+    {
+      "name": "binder_gki"
+    },
+    {
+      "name": "block2mtd"
+    },
+    {
+      "name": "bluetooth"
+    },
+    {
+      "name": "boot_stats"
+    },
+    {
+      "name": "bootinfo"
+    },
+    {
+      "name": "bootmonitor"
+    },
+    {
+      "name": "boottime"
+    },
+    {
+      "name": "bq27z561"
+    },
+    {
+      "name": "bsd_comp"
+    },
+    {
+      "name": "bt_fm_swr"
+    },
+    {
+      "name": "btbcm"
+    },
+    {
+      "name": "btfm_slim_codec"
+    },
+    {
+      "name": "btfmcodec"
+    },
+    {
+      "name": "btpower"
+    },
+    {
+      "name": "btqca"
+    },
+    {
+      "name": "btsdio"
+    },
+    {
+      "name": "bwmon"
+    },
+    {
+      "name": "c1dcvs_scmi_v2"
+    },
+    {
+      "name": "cambistmclkcc_sun"
+    },
+    {
+      "name": "cambistmclkcc_tuna"
+    },
+    {
+      "name": "camcc_kera"
+    },
+    {
+      "name": "camcc_sun"
+    },
+    {
+      "name": "camcc_tuna"
+    },
+    {
+      "name": "camera"
+    },
+    {
+      "name": "cameralog"
+    },
+    {
+      "name": "cameramsger"
+    },
+    {
+      "name": "can"
+    },
+    {
+      "name": "can_bcm"
+    },
+    {
+      "name": "can_dev"
+    },
+    {
+      "name": "can_gw"
+    },
+    {
+      "name": "can_raw"
+    },
+    {
+      "name": "cctrng"
+    },
+    {
+      "name": "cdc_acm"
+    },
+    {
+      "name": "cdc_eem"
+    },
+    {
+      "name": "cdc_ether"
+    },
+    {
+      "name": "cdc_ncm"
+    },
+    {
+      "name": "cdsprm"
+    },
+    {
+      "name": "cfg80211"
+    },
+    {
+      "name": "charger_partition"
+    },
+    {
+      "name": "charger_ulog_glink"
+    },
+    {
+      "name": "chipreg"
+    },
+    {
+      "name": "clk_dummy"
+    },
+    {
+      "name": "clk_gate_test"
+    },
+    {
+      "name": "clk_qcom"
+    },
+    {
+      "name": "clk_rpmh"
+    },
+    {
+      "name": "clk_scmi"
+    },
+    {
+      "name": "clk_test"
+    },
+    {
+      "name": "cmd_db"
+    },
+    {
+      "name": "cnss2"
+    },
+    {
+      "name": "cnss_nl"
+    },
+    {
+      "name": "cnss_plat_ipc_qmi_svc"
+    },
+    {
+      "name": "cnss_prealloc"
+    },
+    {
+      "name": "cnss_utils"
+    },
+    {
+      "name": "coresight"
+    },
+    {
+      "name": "coresight_csr"
+    },
+    {
+      "name": "coresight_cti"
+    },
+    {
+      "name": "coresight_dummy"
+    },
+    {
+      "name": "coresight_funnel"
+    },
+    {
+      "name": "coresight_qmi"
+    },
+    {
+      "name": "coresight_remote_etm"
+    },
+    {
+      "name": "coresight_replicator"
+    },
+    {
+      "name": "coresight_stm"
+    },
+    {
+      "name": "coresight_tgu"
+    },
+    {
+      "name": "coresight_tmc"
+    },
+    {
+      "name": "coresight_tmc_sec"
+    },
+    {
+      "name": "coresight_tpda"
+    },
+    {
+      "name": "coresight_tpdm"
+    },
+    {
+      "name": "coresight_trace_noc"
+    },
+    {
+      "name": "coresight_uetm"
+    },
+    {
+      "name": "cpq"
+    },
+    {
+      "name": "cpu_hotplug"
+    },
+    {
+      "name": "cpu_mpam"
+    },
+    {
+      "name": "cpu_phys_log_map"
+    },
+    {
+      "name": "cpucp_fast"
+    },
+    {
+      "name": "cpucp_log"
+    },
+    {
+      "name": "cpufreq_stats_scmi_v2"
+    },
+    {
+      "name": "cpufreq_stats_scmi_v3"
+    },
+    {
+      "name": "cqhci"
+    },
+    {
+      "name": "crm_v2"
+    },
+    {
+      "name": "cs35l43_dlkm"
+    },
+    {
+      "name": "cs_dsp"
+    },
+    {
+      "name": "dcc_v2"
+    },
+    {
+      "name": "dcvs_fp"
+    },
+    {
+      "name": "ddr_cdev"
+    },
+    {
+      "name": "debug_ext"
+    },
+    {
+      "name": "debug_regulator"
+    },
+    {
+      "name": "debug_symbol"
+    },
+    {
+      "name": "debugcc_kera"
+    },
+    {
+      "name": "debugcc_sun"
+    },
+    {
+      "name": "debugcc_tuna"
+    },
+    {
+      "name": "dev_addr_lists_test"
+    },
+    {
+      "name": "diag"
+    },
+    {
+      "name": "dispcc_sun"
+    },
+    {
+      "name": "dispcc_tuna"
+    },
+    {
+      "name": "dmesg_dumper"
+    },
+    {
+      "name": "drm_display_helper"
+    },
+    {
+      "name": "drm_dp_aux_bus"
+    },
+    {
+      "name": "dump_binder"
+    },
+    {
+      "name": "dump_display"
+    },
+    {
+      "name": "dwc3_msm"
+    },
+    {
+      "name": "dynamic_readahead"
+    },
+    {
+      "name": "dynpf_scmi"
+    },
+    {
+      "name": "eud"
+    },
+    {
+      "name": "evacc_sun"
+    },
+    {
+      "name": "evacc_tuna"
+    },
+    {
+      "name": "ext4_inode_test"
+    },
+    {
+      "name": "f_fs_ipc_log"
+    },
+    {
+      "name": "fat_test"
+    },
+    {
+      "name": "frpc_adsprpc"
+    },
+    {
+      "name": "fs19xx_dlkm"
+    },
+    {
+      "name": "fsa4480_i2c"
+    },
+    {
+      "name": "ftdi_sio"
+    },
+    {
+      "name": "gcc_kera"
+    },
+    {
+      "name": "gcc_sun"
+    },
+    {
+      "name": "gcc_tuna"
+    },
+    {
+      "name": "gdsc_regulator"
+    },
+    {
+      "name": "gh_arm_drv"
+    },
+    {
+      "name": "gh_ctrl"
+    },
+    {
+      "name": "gh_dbl"
+    },
+    {
+      "name": "gh_irq_lend"
+    },
+    {
+      "name": "gh_mem_notifier"
+    },
+    {
+      "name": "gh_msgq"
+    },
+    {
+      "name": "gh_panic_notifier"
+    },
+    {
+      "name": "gh_rm_booster"
+    },
+    {
+      "name": "gh_rm_drv"
+    },
+    {
+      "name": "gh_tlmm_vm_mem_access"
+    },
+    {
+      "name": "gh_virt_wdt"
+    },
+    {
+      "name": "gic_intr_routing"
+    },
+    {
+      "name": "glink_pkt"
+    },
+    {
+      "name": "glink_probe"
+    },
+    {
+      "name": "goodix_core"
+    },
+    {
+      "name": "governor_gpubw_mon"
+    },
+    {
+      "name": "governor_msm_adreno_tz"
+    },
+    {
+      "name": "gpio_mi_t1"
+    },
+    {
+      "name": "gpr_dlkm"
+    },
+    {
+      "name": "gpu_dump_skip_cdev"
+    },
+    {
+      "name": "gpucc_kera"
+    },
+    {
+      "name": "gpucc_sun"
+    },
+    {
+      "name": "gpucc_tuna"
+    },
+    {
+      "name": "gsim"
+    },
+    {
+      "name": "gunyah_loader"
+    },
+    {
+      "name": "gzvm"
+    },
+    {
+      "name": "hangdetect"
+    },
+    {
+      "name": "hardwareinfo"
+    },
+    {
+      "name": "hci_uart"
+    },
+    {
+      "name": "hdcp_qseecom_dlkm"
+    },
+    {
+      "name": "hdmi_dlkm"
+    },
+    {
+      "name": "heap_mem_ext_v01"
+    },
+    {
+      "name": "hid_uclogic_test"
+    },
+    {
+      "name": "hidp"
+    },
+    {
+      "name": "hl7603"
+    },
+    {
+      "name": "hung_task_enh"
+    },
+    {
+      "name": "hvc_gunyah"
+    },
+    {
+      "name": "hwid"
+    },
+    {
+      "name": "hwmon"
+    },
+    {
+      "name": "i2c_msm_geni"
+    },
+    {
+      "name": "i3c_master_msm_geni"
+    },
+    {
+      "name": "icc_bcm_voter"
+    },
+    {
+      "name": "icc_debug"
+    },
+    {
+      "name": "icc_rpmh"
+    },
+    {
+      "name": "icnss2"
+    },
+    {
+      "name": "ieee802154"
+    },
+    {
+      "name": "ieee802154_6lowpan"
+    },
+    {
+      "name": "ieee802154_socket"
+    },
+    {
+      "name": "iio_test_format"
+    },
+    {
+      "name": "input_test"
+    },
+    {
+      "name": "io_monitor"
+    },
+    {
+      "name": "iommu_logger"
+    },
+    {
+      "name": "ipam"
+    },
+    {
+      "name": "ipanetm"
+    },
+    {
+      "name": "ipclite"
+    },
+    {
+      "name": "ipclite_test"
+    },
+    {
+      "name": "ir_spi"
+    },
+    {
+      "name": "kheaders"
+    },
+    {
+      "name": "kshrink_slabd"
+    },
+    {
+      "name": "kunit"
+    },
+    {
+      "name": "kunit_example_test"
+    },
+    {
+      "name": "kunit_test"
+    },
+    {
+      "name": "l2tp_core"
+    },
+    {
+      "name": "l2tp_ppp"
+    },
+    {
+      "name": "lb"
+    },
+    {
+      "name": "leds_aw21024"
+    },
+    {
+      "name": "leds_qcom_flash"
+    },
+    {
+      "name": "leds_qcom_lpg"
+    },
+    {
+      "name": "leds_qti_flash"
+    },
+    {
+      "name": "lib_test"
+    },
+    {
+      "name": "libarc4"
+    },
+    {
+      "name": "llcc_heuristics"
+    },
+    {
+      "name": "llcc_perfmon"
+    },
+    {
+      "name": "llcc_qcom"
+    },
+    {
+      "name": "lpass_bt_swr_dlkm"
+    },
+    {
+      "name": "lpass_cdc_dlkm"
+    },
+    {
+      "name": "lpass_cdc_rx_macro_dlkm"
+    },
+    {
+      "name": "lpass_cdc_tx_macro_dlkm"
+    },
+    {
+      "name": "lpass_cdc_va_macro_dlkm"
+    },
+    {
+      "name": "lpass_cdc_wsa2_macro_dlkm"
+    },
+    {
+      "name": "lpass_cdc_wsa_macro_dlkm"
+    },
+    {
+      "name": "lt9611uxc"
+    },
+    {
+      "name": "lz4asm"
+    },
+    {
+      "name": "mac80211"
+    },
+    {
+      "name": "mac802154"
+    },
+    {
+      "name": "machine_dlkm"
+    },
+    {
+      "name": "macsec"
+    },
+    {
+      "name": "matt"
+    },
+    {
+      "name": "max31760_fan"
+    },
+    {
+      "name": "mbhc_dlkm"
+    },
+    {
+      "name": "mca_adsp_glink"
+    },
+    {
+      "name": "mca_basic_wireless"
+    },
+    {
+      "name": "mca_bmd"
+    },
+    {
+      "name": "mca_buckchg_jeita"
+    },
+    {
+      "name": "mca_business_battery_comp"
+    },
+    {
+      "name": "mca_business_charger_comp"
+    },
+    {
+      "name": "mca_business_misc_comp"
+    },
+    {
+      "name": "mca_charge_interface"
+    },
+    {
+      "name": "mca_charge_mievent"
+    },
+    {
+      "name": "mca_charger_thermal"
+    },
+    {
+      "name": "mca_common"
+    },
+    {
+      "name": "mca_connector_antiburn"
+    },
+    {
+      "name": "mca_event"
+    },
+    {
+      "name": "mca_hwid"
+    },
+    {
+      "name": "mca_ibat_ocp_monitor"
+    },
+    {
+      "name": "mca_log"
+    },
+    {
+      "name": "mca_lpd_detect"
+    },
+    {
+      "name": "mca_parse_dts"
+    },
+    {
+      "name": "mca_path_control"
+    },
+    {
+      "name": "mca_pd_auth"
+    },
+    {
+      "name": "mca_platform_base"
+    },
+    {
+      "name": "mca_platform_bc12_class"
+    },
+    {
+      "name": "mca_platform_buckchg_class"
+    },
+    {
+      "name": "mca_platform_cp_class"
+    },
+    {
+      "name": "mca_platform_fg_ic_ops"
+    },
+    {
+      "name": "mca_platform_loadsw_class"
+    },
+    {
+      "name": "mca_platform_wireless_class"
+    },
+    {
+      "name": "mca_protocol_class"
+    },
+    {
+      "name": "mca_protocol_pd_class"
+    },
+    {
+      "name": "mca_protocol_qc_class"
+    },
+    {
+      "name": "mca_pwm_fan"
+    },
+    {
+      "name": "mca_qcom_panel"
+    },
+    {
+      "name": "mca_qcom_smem"
+    },
+    {
+      "name": "mca_qcom_subpmic_proxy"
+    },
+    {
+      "name": "mca_qcom_sysfs"
+    },
+    {
+      "name": "mca_quick_wireless"
+    },
+    {
+      "name": "mca_smart_charge"
+    },
+    {
+      "name": "mca_soc_limit"
+    },
+    {
+      "name": "mca_strategy_buckchg"
+    },
+    {
+      "name": "mca_strategy_class"
+    },
+    {
+      "name": "mca_strategy_fg_class"
+    },
+    {
+      "name": "mca_strategy_fg_comp"
+    },
+    {
+      "name": "mca_strategy_quickchg"
+    },
+    {
+      "name": "mca_sysfs"
+    },
+    {
+      "name": "mca_ut_test"
+    },
+    {
+      "name": "mca_vbat_ovp_monitor"
+    },
+    {
+      "name": "mca_wireless_revchg"
+    },
+    {
+      "name": "mca_workqueue"
+    },
+    {
+      "name": "mdt_loader"
+    },
+    {
+      "name": "mem_buf"
+    },
+    {
+      "name": "mem_buf_dev"
+    },
+    {
+      "name": "mem_buf_msgq"
+    },
+    {
+      "name": "mem_hooks"
+    },
+    {
+      "name": "mem_object"
+    },
+    {
+      "name": "mem_offline"
+    },
+    {
+      "name": "memlat"
+    },
+    {
+      "name": "memory_dump_v2"
+    },
+    {
+      "name": "mhi"
+    },
+    {
+      "name": "mhi_dev_satellite"
+    },
+    {
+      "name": "mhi_dev_uci"
+    },
+    {
+      "name": "mi_cam"
+    },
+    {
+      "name": "mi_fp"
+    },
+    {
+      "name": "mi_game"
+    },
+    {
+      "name": "mi_memory"
+    },
+    {
+      "name": "mi_mempool"
+    },
+    {
+      "name": "mi_power"
+    },
+    {
+      "name": "mi_reclaim"
+    },
+    {
+      "name": "mi_rmap_efficiency"
+    },
+    {
+      "name": "mi_stack"
+    },
+    {
+      "name": "mi_thermal_interface"
+    },
+    {
+      "name": "mi_trace"
+    },
+    {
+      "name": "mi_ubt"
+    },
+    {
+      "name": "mi_ubt_test"
+    },
+    {
+      "name": "mi_wq_dynamic_priority"
+    },
+    {
+      "name": "mibbr"
+    },
+    {
+      "name": "miev"
+    },
+    {
+      "name": "mii"
+    },
+    {
+      "name": "miicmpfilter"
+    },
+    {
+      "name": "millet_binder"
+    },
+    {
+      "name": "millet_core"
+    },
+    {
+      "name": "millet_hs"
+    },
+    {
+      "name": "millet_oem_cgroup"
+    },
+    {
+      "name": "millet_pkg"
+    },
+    {
+      "name": "millet_sig"
+    },
+    {
+      "name": "minet"
+    },
+    {
+      "name": "minidump"
+    },
+    {
+      "name": "miscore"
+    },
+    {
+      "name": "mist"
+    },
+    {
+      "name": "mitee_dlkm"
+    },
+    {
+      "name": "mpam"
+    },
+    {
+      "name": "mpam_msc"
+    },
+    {
+      "name": "mpam_msc_slc"
+    },
+    {
+      "name": "msm_dma_iommu_mapping"
+    },
+    {
+      "name": "msm_drm"
+    },
+    {
+      "name": "msm_eva"
+    },
+    {
+      "name": "msm_ext_display"
+    },
+    {
+      "name": "msm_geni_serial"
+    },
+    {
+      "name": "msm_gpi"
+    },
+    {
+      "name": "msm_hw_fence"
+    },
+    {
+      "name": "msm_kgsl"
+    },
+    {
+      "name": "msm_memshare"
+    },
+    {
+      "name": "msm_mmrm"
+    },
+    {
+      "name": "msm_performance"
+    },
+    {
+      "name": "msm_qmp"
+    },
+    {
+      "name": "msm_sharedmem"
+    },
+    {
+      "name": "msm_show_epoch"
+    },
+    {
+      "name": "msm_show_resume_irq"
+    },
+    {
+      "name": "msm_sysstats"
+    },
+    {
+      "name": "msm_video"
+    },
+    {
+      "name": "mtd"
+    },
+    {
+      "name": "mtd_blkdevs"
+    },
+    {
+      "name": "mtdblock"
+    },
+    {
+      "name": "mtdoops"
+    },
+    {
+      "name": "nb7vpq904m"
+    },
+    {
+      "name": "nfc"
+    },
+    {
+      "name": "nhc_dest"
+    },
+    {
+      "name": "nhc_fragment"
+    },
+    {
+      "name": "nhc_hop"
+    },
+    {
+      "name": "nhc_ipv6"
+    },
+    {
+      "name": "nhc_mobility"
+    },
+    {
+      "name": "nhc_routing"
+    },
+    {
+      "name": "nhc_udp"
+    },
+    {
+      "name": "node_cache"
+    },
+    {
+      "name": "ntsync"
+    },
+    {
+      "name": "nuvolta_1652"
+    },
+    {
+      "name": "nvmem_qcom_spmi_sdam"
+    },
+    {
+      "name": "nvmem_qfprom"
+    },
+    {
+      "name": "nxp_nci"
+    },
+    {
+      "name": "ofpart"
+    },
+    {
+      "name": "open_dice"
+    },
+    {
+      "name": "panel_event_notifier"
+    },
+    {
+      "name": "pci_msm_drv"
+    },
+    {
+      "name": "pcie_pdc"
+    },
+    {
+      "name": "pdr_interface"
+    },
+    {
+      "name": "perf_actuator"
+    },
+    {
+      "name": "perf_helper"
+    },
+    {
+      "name": "perfmgr"
+    },
+    {
+      "name": "phy_generic"
+    },
+    {
+      "name": "phy_msm_m31_eusb2"
+    },
+    {
+      "name": "phy_msm_snps_eusb2"
+    },
+    {
+      "name": "phy_msm_ssusb_qmp"
+    },
+    {
+      "name": "phy_qcom_emu"
+    },
+    {
+      "name": "phy_qcom_ufs"
+    },
+    {
+      "name": "phy_qcom_ufs_qmp_v4_niobe"
+    },
+    {
+      "name": "phy_qcom_ufs_qmp_v4_sun"
+    },
+    {
+      "name": "phy_qcom_ufs_qrbtc_sdm845"
+    },
+    {
+      "name": "pinctrl_kera"
+    },
+    {
+      "name": "pinctrl_lpi_dlkm"
+    },
+    {
+      "name": "pinctrl_msm"
+    },
+    {
+      "name": "pinctrl_spmi_gpio"
+    },
+    {
+      "name": "pinctrl_spmi_mpp"
+    },
+    {
+      "name": "pinctrl_sun"
+    },
+    {
+      "name": "pinctrl_tuna"
+    },
+    {
+      "name": "plat_common"
+    },
+    {
+      "name": "platform_mpam"
+    },
+    {
+      "name": "pm8941_pwrkey"
+    },
+    {
+      "name": "pmic_glink_debug"
+    },
+    {
+      "name": "pmic_pon_log"
+    },
+    {
+      "name": "powersave"
+    },
+    {
+      "name": "ppp_deflate"
+    },
+    {
+      "name": "ppp_generic"
+    },
+    {
+      "name": "ppp_mppe"
+    },
+    {
+      "name": "pppox"
+    },
+    {
+      "name": "pps_core"
+    },
+    {
+      "name": "pptp"
+    },
+    {
+      "name": "printk_enhance"
+    },
+    {
+      "name": "process_monitor"
+    },
+    {
+      "name": "proxy_consumer"
+    },
+    {
+      "name": "ptp"
+    },
+    {
+      "name": "ptp_kvm"
+    },
+    {
+      "name": "q2spi_geni"
+    },
+    {
+      "name": "q6_dlkm"
+    },
+    {
+      "name": "q6_notifier_dlkm"
+    },
+    {
+      "name": "q6_pdr_dlkm"
+    },
+    {
+      "name": "qca_cld3_kiwi_v2"
+    },
+    {
+      "name": "qce50_dlkm"
+    },
+    {
+      "name": "qcedev_mod_dlkm"
+    },
+    {
+      "name": "qcom_adsp_pd_protocol"
+    },
+    {
+      "name": "qcom_amoled_regulator"
+    },
+    {
+      "name": "qcom_aoss"
+    },
+    {
+      "name": "qcom_cpu_vendor_hooks"
+    },
+    {
+      "name": "qcom_cpucp"
+    },
+    {
+      "name": "qcom_cpufreq_hw"
+    },
+    {
+      "name": "qcom_cpufreq_hw_debug"
+    },
+    {
+      "name": "qcom_cpufreq_thermal"
+    },
+    {
+      "name": "qcom_cpuss_sleep_stats"
+    },
+    {
+      "name": "qcom_cpuss_sleep_stats_v4"
+    },
+    {
+      "name": "qcom_dcvs"
+    },
+    {
+      "name": "qcom_dload_mode"
+    },
+    {
+      "name": "qcom_dma_heaps"
+    },
+    {
+      "name": "qcom_dynamic_ramoops"
+    },
+    {
+      "name": "qcom_edac"
+    },
+    {
+      "name": "qcom_glink"
+    },
+    {
+      "name": "qcom_glink_smem"
+    },
+    {
+      "name": "qcom_glink_spss"
+    },
+    {
+      "name": "qcom_hv_haptics"
+    },
+    {
+      "name": "qcom_hwspinlock"
+    },
+    {
+      "name": "qcom_i2c_pmic"
+    },
+    {
+      "name": "qcom_ice"
+    },
+    {
+      "name": "qcom_iommu_debug"
+    },
+    {
+      "name": "qcom_iommu_util"
+    },
+    {
+      "name": "qcom_ipc_logging"
+    },
+    {
+      "name": "qcom_ipcc"
+    },
+    {
+      "name": "qcom_llcc_pmu"
+    },
+    {
+      "name": "qcom_logbuf_boot_log"
+    },
+    {
+      "name": "qcom_logbuf_vendor_hooks"
+    },
+    {
+      "name": "qcom_lpm"
+    },
+    {
+      "name": "qcom_pdc"
+    },
+    {
+      "name": "qcom_pil_info"
+    },
+    {
+      "name": "qcom_pmu_lib"
+    },
+    {
+      "name": "qcom_pon"
+    },
+    {
+      "name": "qcom_q6v5"
+    },
+    {
+      "name": "qcom_q6v5_pas"
+    },
+    {
+      "name": "qcom_ramdump"
+    },
+    {
+      "name": "qcom_reboot_reason"
+    },
+    {
+      "name": "qcom_rng"
+    },
+    {
+      "name": "qcom_rpmh"
+    },
+    {
+      "name": "qcom_scm"
+    },
+    {
+      "name": "qcom_scmi_client"
+    },
+    {
+      "name": "qcom_scmi_vendor"
+    },
+    {
+      "name": "qcom_smd"
+    },
+    {
+      "name": "qcom_spmi_adc5_gen3"
+    },
+    {
+      "name": "qcom_spmi_pmic"
+    },
+    {
+      "name": "qcom_spmi_temp_alarm"
+    },
+    {
+      "name": "qcom_spss"
+    },
+    {
+      "name": "qcom_stats"
+    },
+    {
+      "name": "qcom_sysmon"
+    },
+    {
+      "name": "qcom_tsens"
+    },
+    {
+      "name": "qcom_va_minidump"
+    },
+    {
+      "name": "qcom_vadc_common"
+    },
+    {
+      "name": "qcom_wdt_core"
+    },
+    {
+      "name": "qcrypto_msm_dlkm"
+    },
+    {
+      "name": "qfprom_sys"
+    },
+    {
+      "name": "qmi_helpers"
+    },
+    {
+      "name": "qmp_dlkm"
+    },
+    {
+      "name": "qnoc_kera"
+    },
+    {
+      "name": "qnoc_qos"
+    },
+    {
+      "name": "qnoc_sun"
+    },
+    {
+      "name": "qnoc_tuna"
+    },
+    {
+      "name": "qrng_dlkm"
+    },
+    {
+      "name": "qrtr"
+    },
+    {
+      "name": "qrtr_gunyah"
+    },
+    {
+      "name": "qrtr_mhi"
+    },
+    {
+      "name": "qrtr_smd"
+    },
+    {
+      "name": "qrtr_tun"
+    },
+    {
+      "name": "qsee_ipc_irq_bridge"
+    },
+    {
+      "name": "qseecom_proxy"
+    },
+    {
+      "name": "qti_amoled_ecm"
+    },
+    {
+      "name": "qti_battery_debug"
+    },
+    {
+      "name": "qti_cpufreq_cdev"
+    },
+    {
+      "name": "qti_devfreq_cdev"
+    },
+    {
+      "name": "qti_dmof_scmi"
+    },
+    {
+      "name": "qti_fixed_regulator"
+    },
+    {
+      "name": "qti_glink_adc"
+    },
+    {
+      "name": "qti_ocp_notifier"
+    },
+    {
+      "name": "qti_pmic_glink"
+    },
+    {
+      "name": "qti_qmi_cdev"
+    },
+    {
+      "name": "qti_qmi_sensor_v2"
+    },
+    {
+      "name": "qti_regmap_debugfs"
+    },
+    {
+      "name": "qti_thermal_vendor_hooks"
+    },
+    {
+      "name": "qti_userspace_cdev"
+    },
+    {
+      "name": "r8152"
+    },
+    {
+      "name": "r8153_ecm"
+    },
+    {
+      "name": "radio_i2c_rtc6226_qca"
+    },
+    {
+      "name": "rdbg"
+    },
+    {
+      "name": "reboot_mode"
+    },
+    {
+      "name": "redriver"
+    },
+    {
+      "name": "regmap_kunit"
+    },
+    {
+      "name": "regmap_ram"
+    },
+    {
+      "name": "regmap_raw_ram"
+    },
+    {
+      "name": "repeater"
+    },
+    {
+      "name": "repeater_qti_pmic_eusb2"
+    },
+    {
+      "name": "rfcomm"
+    },
+    {
+      "name": "rfkill"
+    },
+    {
+      "name": "rmnet_aps"
+    },
+    {
+      "name": "rmnet_core"
+    },
+    {
+      "name": "rmnet_ctl"
+    },
+    {
+      "name": "rmnet_mem"
+    },
+    {
+      "name": "rmnet_offload"
+    },
+    {
+      "name": "rmnet_perf"
+    },
+    {
+      "name": "rmnet_perf_tether"
+    },
+    {
+      "name": "rmnet_sch"
+    },
+    {
+      "name": "rmnet_shs"
+    },
+    {
+      "name": "rmnet_wlan"
+    },
+    {
+      "name": "rpmh_regulator"
+    },
+    {
+      "name": "rproc_qcom_common"
+    },
+    {
+      "name": "rsmc_driver"
+    },
+    {
+      "name": "rss_monitor"
+    },
+    {
+      "name": "rtc_pm8xxx"
+    },
+    {
+      "name": "rtg"
+    },
+    {
+      "name": "rtl8150"
+    },
+    {
+      "name": "sc8581_sy6541"
+    },
+    {
+      "name": "sc96281_comp"
+    },
+    {
+      "name": "scene_swappiness"
+    },
+    {
+      "name": "sched_penalty"
+    },
+    {
+      "name": "sched_walt"
+    },
+    {
+      "name": "sdca_registers_dlkm"
+    },
+    {
+      "name": "sdhci_msm"
+    },
+    {
+      "name": "secure_buffer"
+    },
+    {
+      "name": "sg"
+    },
+    {
+      "name": "si_core_module"
+    },
+    {
+      "name": "sia91xx_dlkm"
+    },
+    {
+      "name": "sia91xx_tuning_dlkm"
+    },
+    {
+      "name": "sla"
+    },
+    {
+      "name": "slc_mpam"
+    },
+    {
+      "name": "slcan"
+    },
+    {
+      "name": "slhc"
+    },
+    {
+      "name": "slim_qcom_ngd_ctrl"
+    },
+    {
+      "name": "slimbus"
+    },
+    {
+      "name": "smcinvoke_dlkm"
+    },
+    {
+      "name": "smem"
+    },
+    {
+      "name": "smem_mailbox"
+    },
+    {
+      "name": "smmu_proxy_dlkm"
+    },
+    {
+      "name": "smp2p"
+    },
+    {
+      "name": "smp2p_sleepstate"
+    },
+    {
+      "name": "snd_event_dlkm"
+    },
+    {
+      "name": "snd_soc_hdmi_codec"
+    },
+    {
+      "name": "snd_usb_audio_qmi"
+    },
+    {
+      "name": "soc_topology_test"
+    },
+    {
+      "name": "soc_utils_test"
+    },
+    {
+      "name": "socinfo"
+    },
+    {
+      "name": "spcom"
+    },
+    {
+      "name": "spf_core_dlkm"
+    },
+    {
+      "name": "spi_msm_geni"
+    },
+    {
+      "name": "spmi_pmic_arb"
+    },
+    {
+      "name": "spmi_pmic_arb_debug"
+    },
+    {
+      "name": "sps_drv"
+    },
+    {
+      "name": "spss_utils"
+    },
+    {
+      "name": "stm_console"
+    },
+    {
+      "name": "stm_core"
+    },
+    {
+      "name": "stm_ftrace"
+    },
+    {
+      "name": "stm_heartbeat"
+    },
+    {
+      "name": "stm_nfc_i2c"
+    },
+    {
+      "name": "stm_p_ost"
+    },
+    {
+      "name": "stm_st54se_gpio"
+    },
+    {
+      "name": "stub_dlkm"
+    },
+    {
+      "name": "stub_regulator"
+    },
+    {
+      "name": "swinfo"
+    },
+    {
+      "name": "swr_ctrl_dlkm"
+    },
+    {
+      "name": "swr_dlkm"
+    },
+    {
+      "name": "swr_dmic_dlkm"
+    },
+    {
+      "name": "swr_haptics_dlkm"
+    },
+    {
+      "name": "sync_fence"
+    },
+    {
+      "name": "synx_driver"
+    },
+    {
+      "name": "sys_pm_vx"
+    },
+    {
+      "name": "sysmon_subsystem_stats"
+    },
+    {
+      "name": "tango32"
+    },
+    {
+      "name": "tas25xx_dlkm"
+    },
+    {
+      "name": "tcsrcc_sun"
+    },
+    {
+      "name": "tcsrcc_tuna"
+    },
+    {
+      "name": "tfa98xx_dlkm"
+    },
+    {
+      "name": "thermal_config"
+    },
+    {
+      "name": "thermal_pause"
+    },
+    {
+      "name": "time_test"
+    },
+    {
+      "name": "tipc"
+    },
+    {
+      "name": "tls"
+    },
+    {
+      "name": "tmecom_intf"
+    },
+    {
+      "name": "typec_analog_acc_dlkm"
+    },
+    {
+      "name": "tz_log_dlkm"
+    },
+    {
+      "name": "ucsi_qti_glink"
+    },
+    {
+      "name": "ufs_ffu"
+    },
+    {
+      "name": "ufs_qcom"
+    },
+    {
+      "name": "ufshcd_crypto_qti"
+    },
+    {
+      "name": "unfairmem"
+    },
+    {
+      "name": "unionpower"
+    },
+    {
+      "name": "usb_f_ccid"
+    },
+    {
+      "name": "usb_f_cdev"
+    },
+    {
+      "name": "usb_f_gsi"
+    },
+    {
+      "name": "usb_f_qdss"
+    },
+    {
+      "name": "usbmon"
+    },
+    {
+      "name": "usbnet"
+    },
+    {
+      "name": "usbserial"
+    },
+    {
+      "name": "vcan"
+    },
+    {
+      "name": "vcpu_stall_detector"
+    },
+    {
+      "name": "videocc_sun"
+    },
+    {
+      "name": "videocc_tuna"
+    },
+    {
+      "name": "vip_sched"
+    },
+    {
+      "name": "virtio_balloon"
+    },
+    {
+      "name": "virtio_blk"
+    },
+    {
+      "name": "virtio_console"
+    },
+    {
+      "name": "virtio_pci"
+    },
+    {
+      "name": "virtio_pci_legacy_dev"
+    },
+    {
+      "name": "virtio_pci_modern_dev"
+    },
+    {
+      "name": "vmw_vsock_virtio_transport"
+    },
+    {
+      "name": "wcd9378_dlkm"
+    },
+    {
+      "name": "wcd9378_slave_dlkm"
+    },
+    {
+      "name": "wcd938x_dlkm"
+    },
+    {
+      "name": "wcd938x_slave_dlkm"
+    },
+    {
+      "name": "wcd939x_dlkm"
+    },
+    {
+      "name": "wcd939x_slave_dlkm"
+    },
+    {
+      "name": "wcd9xxx_dlkm"
+    },
+    {
+      "name": "wcd_core_dlkm"
+    },
+    {
+      "name": "wcd_usbss_i2c"
+    },
+    {
+      "name": "wlan_firmware_service"
+    },
+    {
+      "name": "wsa883x_dlkm"
+    },
+    {
+      "name": "wsa884x_dlkm"
+    },
+    {
+      "name": "wwan"
+    },
+    {
+      "name": "xhci_sideband"
+    },
+    {
+      "name": "xiaomi_touch"
+    },
+    {
+      "name": "xiaomi_wifi_gpio"
+    },
+    {
+      "name": "xm_power"
+    },
+    {
+      "name": "xr_qi"
+    },
+    {
+      "name": "xr_qs"
+    },
+    {
+      "name": "zram"
+    },
+    {
+      "name": "zsmalloc"
+    }
+  ]
+}

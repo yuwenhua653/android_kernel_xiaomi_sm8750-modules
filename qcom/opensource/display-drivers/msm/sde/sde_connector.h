@@ -729,6 +729,8 @@ struct sde_connector {
 	struct sde_cdev *cdev;
 	struct notifier_block n;
 	unsigned long thermal_max_brightness;
+	/* Last HBM request published by the serialized backlight update callback. */
+	bool annibale_hbm_requested;
 	struct delayed_work status_work;
 	u32 esd_status_interval;
 	bool panel_dead;

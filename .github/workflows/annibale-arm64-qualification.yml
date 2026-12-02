@@ -1,7 +1,7 @@
 name: Annibale ARM64 qualification
 on:
   push:
-    branches: [annibale-r47-build]
+    branches: [annibale-r47-build, annibale-oss-build]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,20 +27,38 @@ jobs:
           done
           python3 -m unittest discover -s tools/tests -p test_annibale_rmnet_lifecycle.py -v
           python3 -m unittest discover -s tools/tests -p test_annibale_ci_toolchain.py -v
+          python3 -m unittest discover -s tools/tests -p test_verify_annibale_modules.py -v
+          python3 -m unittest discover -s tools/tests -p test_annibale_power_dt.py -v
+          python3 -m unittest discover -s tools/tests -p test_annibale_oss_coverage.py -v
+          python3 -B qcom/opensource/display-drivers/tests/test_annibale_hbm.py -v
+      - name: Read kernel and devicetree revisions
+        id: pins
+        working-directory: sm8750-modules
+        run: |
+          jq -er '["kernel","devicetrees"][] as $key | .[$key].commit |
+            if type == "string" and test("^[0-9a-f]{40}$")
+            then "\($key)=\(.)" else error("invalid commit for " + $key) end' \
+            configs/annibale-ci-pins.json >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8750
-          ref: 19ddf94a9513d4996e513decaa1d0d69430487c4
+          ref: ${{ steps.pins.outputs.kernel }}
           path: sm8750
           persist-credentials: false
           fetch-depth: 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: yuwenhua653/android_kernel_xiaomi_sm8750-devicetrees
-          ref: efb44ba29a0a847b42519b0e87fed32d30df8904
+          ref: ${{ steps.pins.outputs.devicetrees }}
           path: sm8750-devicetrees
           persist-credentials: false
           fetch-depth: 1
+      - name: Run OSS kernel host regression tests
+        working-directory: sm8750
+        env:
+          CC: clang
+          MCA_TEST_SANITIZE: '1'
+        run: python3 -B -m unittest discover -s scripts/xiaomi/tests -p 'test_annibale*.py' -v
       - name: Prepare short physical build paths
         shell: bash
         run: |
@@ -70,11 +88,12 @@ jobs:
         if: always() && env.ANNIBALE_BUILD_ROOT != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: annibale-r47-build-diagnostics
+          name: annibale-oss-build-diagnostics
           path: |
             ${{ env.ANNIBALE_BUILD_ROOT }}/ci-logs/*.log
             ${{ env.ANNIBALE_BUILD_ROOT }}/out/**/*.log
             ${{ env.ANNIBALE_BUILD_ROOT }}/out/provenance.json
+            ${{ env.ANNIBALE_BUILD_ROOT }}/out/source-coverage.json
             ${{ env.ANNIBALE_BUILD_ROOT }}/out/external/*/build.json
             ${{ env.ANNIBALE_BUILD_ROOT }}/out/external/*/verification.json
           if-no-files-found: warn
@@ -83,8 +102,8 @@ jobs:
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: annibale-r47-ARM64-NOT-FLASHABLE
-          path: ${{ env.ANNIBALE_BUILD_ROOT }}/artifacts/annibale-r47-ARM64-NOT-FLASHABLE.zip
+          name: annibale-oss-ARM64-NOT-FLASHABLE
+          path: ${{ env.ANNIBALE_BUILD_ROOT }}/artifacts/annibale-oss-ARM64-NOT-FLASHABLE.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

@@ -13,6 +13,7 @@
 #include "sde_encoder.h"
 #include "msm_cooling_device.h"
 #include <linux/backlight.h>
+#include <linux/soc/qcom/panel_event_notifier.h>
 #include <linux/string.h>
 #include <linux/file.h>
 #include "dsi_drm.h"
@@ -343,12 +344,35 @@ skip_incremental_update:
 	return rc;
 }
 
+static void sde_connector_notify_annibale_hbm(struct sde_connector *conn,
+		const struct dsi_panel *panel, u32 bl_level)
+{
+	struct panel_event_notification notification = { 0 };
+	bool requested;
+
+	if (!panel->annibale.normal_max || !conn->panel || !conn->encoder ||
+	    !sde_encoder_is_primary_display(conn->encoder))
+		return;
+
+	requested = bl_level > panel->annibale.normal_max;
+	if (requested == conn->annibale_hbm_requested)
+		return;
+
+	/* MiCode annibale-w-oss publishes the request before updating backlight. */
+	conn->annibale_hbm_requested = requested;
+	notification.panel = conn->panel;
+	notification.notif_type = requested ? DRM_PANEL_EVENT_HBM_ON : DRM_PANEL_EVENT_HBM_OFF;
+	notification.notif_data.early_trigger = true;
+	panel_event_notification_trigger(PANEL_EVENT_NOTIFICATION_PRIMARY, &notification);
+}
+
 static int sde_backlight_device_update_status(struct backlight_device *bd)
 {
 	int brightness;
 	struct dsi_display *display;
 	struct sde_connector *c_conn = bl_get_data(bd);
 	int bl_lvl;
+	unsigned long thermal_cap;
 	int rc = 0;
 	struct sde_kms *sde_kms;
 
@@ -371,8 +395,9 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 
 	if (brightness > display->panel->bl_config.brightness_max_level)
 		brightness = display->panel->bl_config.brightness_max_level;
-	if (brightness > c_conn->thermal_max_brightness)
-		brightness = c_conn->thermal_max_brightness;
+	thermal_cap = READ_ONCE(c_conn->thermal_max_brightness);
+	if (brightness > thermal_cap)
+		brightness = thermal_cap;
 
 	display->panel->bl_config.brightness = brightness;
 	/* map UI brightness into driver backlight level with rounding */
@@ -396,6 +421,7 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 	}
 
 	if (c_conn->ops.set_backlight) {
+		sde_connector_notify_annibale_hbm(c_conn, display->panel, bl_lvl);
 		/* skip notifying user space if bl is 0 */
 		if (c_conn->num_bl_frames && c_conn->frame_interval) {
 			sde_connector_begin_incremental_bl(c_conn, brightness, bl_lvl);
@@ -435,9 +461,9 @@ static int sde_backlight_cooling_cb(struct notifier_block *nb,
 
 	c_conn = bl_get_data(bd);
 	SDE_DEBUG("bl: thermal max brightness cap:%lu\n", val);
-	c_conn->thermal_max_brightness = val;
+	WRITE_ONCE(c_conn->thermal_max_brightness, val);
 
-	sde_backlight_device_update_status(bd);
+	backlight_update_status(bd);
 	return 0;
 }
 

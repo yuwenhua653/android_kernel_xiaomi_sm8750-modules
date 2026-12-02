@@ -31,6 +31,16 @@ def transfer(command, **kwargs):
             print(f"Retrying pinned Git transfer ({attempt + 2}/3)", flush=True)
             time.sleep(2 ** (attempt + 1))
 
+def verify_oss_profile(kernel_out, report):
+    modules = report["modules"]
+    for name in ("miev", "ntsync", "mi_rmap_efficiency", "kshrink_slabd", "leds_aw21024"):
+        if name not in modules:
+            raise ValueError("missing OSS kernel module: " + name)
+    mca_root = kernel_out / "drivers/power/supply/mca-oss"
+    for name in ("mca_sysfs", "mca_log", "mca_platform_fg_ic_ops", "bq27z561", "sc8581"):
+        if name not in modules or not Path(modules[name]["path"]).is_relative_to(mca_root):
+            raise ValueError("missing module from the full MCA source: " + name)
+
 def toolchain(root, spec):
     # Gitiles tar.gz bytes are not our content identity. Fetch Git objects for
     # the exact reviewed commit and materialize only the required subtree.
@@ -64,6 +74,8 @@ def toolchain(root, spec):
     return destination
 
 def main():
+    from check_annibale_oss_coverage import coverage
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4, choices=range(1, 9))
@@ -100,18 +112,19 @@ def main():
             raise ValueError("qualification bypass is not permitted: " + name)
     provenance = {
         "schema_version": 1, "pins": pins,
+        "kernel_profile": "oss-power",
         "modules_commit": subprocess.check_output(["git", "-C", str(modules), "rev-parse", "HEAD"], text=True).strip(),
         "module_source_dirty": bool(subprocess.check_output(["git", "-C", str(modules), "status", "--porcelain"], text=True).strip()),
         "status": "started", "flashable": False, "runtime_verified": False,
     }
     (out / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
-    run(["bash", kernel / "scripts/xiaomi/compile-annibale-board.sh", "qualify"], env=env)
+    run(["bash", kernel / "scripts/xiaomi/compile-annibale-board.sh", "oss-power"], env=env)
     run(["python3", "-B", modules / "tools/build_annibale_modules.py",
          "--kernel", kernel, "--kernel-out", out / "kernel",
          "--clang-bin", paths["clang"] / "bin",
          "--kernel-tools-bin", paths["kernel-tools"] / "bin",
          "--output", out / "external", "--profile", "audio", "--experimental-sla",
-         "--jobs", str(args.jobs)], env=env)
+         "--jobs", str(min(args.jobs, 2))], env=env)
     stages = list((out / "external").glob("modules-*"))
     if len(stages) != 1:
         raise ValueError("ambiguous module build stage")
@@ -120,14 +133,26 @@ def main():
     if build["returncode"] != 0 or build["verification_status"] != "passed":
         raise ValueError("module qualification did not pass")
     report = json.loads((stage / "verification.json").read_text())
+    verify_oss_profile(out / "kernel", report)
+    stock = json.loads((modules / "configs/annibale-os406-stock-module-names.json").read_text())
+    stock_coverage = coverage(stock, report)
+    coverage_path = out / "source-coverage.json"
+    coverage_path.write_text(json.dumps(stock_coverage, indent=2) + "\n")
+    if not stock_coverage["stock_unique_names"] or stock_coverage["invalid_source_files"]:
+        raise ValueError("empty stock inventory or changed source ELF; see source-coverage.json")
+    matched = len(stock_coverage["same_name_covered"])
+    total = stock_coverage["stock_unique_names"]
+    print(f"Stock module name matches: {matched}/{total} ({total - matched} missing)", flush=True)
     provenance.update(status="kernel_and_modules_verified",
+                      kernel_module_count=report["kernel_module_count"],
                       external_module_count=report["external_module_count"],
+                      stock_module_names=total, matching_stock_names=matched,
                       release=(out / "kernel/include/config/kernel.release").read_text().strip())
     (out / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
     destination = workspace / "artifacts"
     destination.mkdir(exist_ok=True)
-    target = destination / "annibale-r47-ARM64-NOT-FLASHABLE.zip"
-    selected = {out / "provenance.json": "provenance.json"}
+    target = destination / "annibale-oss-ARM64-NOT-FLASHABLE.zip"
+    selected = {out / "provenance.json": "provenance.json", coverage_path: "source-coverage.json"}
     for rel in (".config", "Module.symvers", "modules.order", "modules.builtin",
                 "modules.builtin.modinfo", "include/generated/autoconf.h",
                 "include/config/kernel.release", "vmlinux", "arch/arm64/boot/Image"):

@@ -11,10 +11,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_annibale_modules import module_info, verify
 
 
-def elf_module(path, name, crc=0x12345678, release='6.6.test', depends='', machine=183, extra_info=''):
+def elf_module(path, name, crc=0x12345678, release='6.6.test', depends='', machine=183, extra_info='',
+               other_imports=()):
     names = b'\0.shstrtab\0.modinfo\0__versions\0'
     info = f'name={name}\0vermagic={release} SMP modversions aarch64\0depends={depends}\0{extra_info}'.encode()
     versions = struct.pack('<Q56s', crc, b'module_layout')
+    for symbol, symbol_crc in other_imports:
+        versions += struct.pack('<Q56s', symbol_crc, symbol.encode('ascii'))
     payloads = [b'', names, info, versions]
     offsets = [0, 64, 64 + len(names), 64 + len(names) + len(info)]
     shoff = offsets[3] + len(versions)
@@ -105,6 +108,26 @@ class QualificationTests(unittest.TestCase):
         elf_module(self.stage / 'consumer.ko', 'consumer', depends='absent_provider')
         with self.assertRaisesRegex(ValueError, 'unresolved module dependencies'):
             verify(self.kernel, self.stage)
+
+    def test_import_requires_provider_in_depends_even_when_crc_matches(self):
+        elf_module(self.stage / 'consumer.ko', 'consumer',
+                   other_imports=[('provider_api', 0x33333333)])
+        with self.assertRaisesRegex(ValueError, 'provider_api requires provider, absent from depends'):
+            verify(self.kernel, self.stage)
+
+    def test_module_owner_path_and_hyphens_match_modpost_depends(self):
+        (self.kernel / 'Module.symvers').write_text(
+            '0x12345678\tmodule_layout\tvmlinux\tEXPORT_SYMBOL\n'
+            '0x33333333\tprovider_api\tdrivers/chip/some-provider\tEXPORT_SYMBOL\n')
+        (self.stage / 'Module.symvers').write_text('')
+        (self.kernel / 'modules.order').write_text('drivers/chip/some-provider.o\n')
+        provider = self.kernel / 'drivers/chip/some-provider.ko'
+        provider.parent.mkdir(parents=True)
+        elf_module(provider, 'some_provider')
+        elf_module(self.stage / 'consumer.ko', 'consumer', depends='some-provider',
+                   other_imports=[('provider_api', 0x33333333)])
+        self.assertEqual(verify(self.kernel, self.stage)['modules']['consumer']['depends'],
+                         ['some_provider'])
 
     def test_equal_crc_does_not_allow_two_export_providers(self):
         # R12's msm_video and video variants linked but exported the same API.

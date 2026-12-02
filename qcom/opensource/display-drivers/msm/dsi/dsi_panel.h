@@ -226,6 +226,7 @@ struct dsi_panel_ops {
 
 /* Opt-in P11 PB quirks; all runtime fields are protected by panel_lock. */
 struct dsi_annibale_panel {
+	u32 normal_max;
 	bool enabled;
 	bool build_id_attempted;
 	bool build_id_valid;

@@ -122,13 +122,21 @@ def verify(kernel_out, module_stage=None):
         if vermagic.split()[0] != release:
             raise ValueError(f'{name}: wrong release {vermagic}')
         vermagics.add(vermagic)
+        depends = [n.replace('-', '_') for n in info['depends'][0].split(',') if n]
+        depends_set = set(depends)
         for symbol, crc in imports.items():
-            if symbol not in symbols or symbols[symbol][0] != crc:
+            entry = symbols.get(symbol)
+            if entry is None or entry[0] != crc:
                 raise ValueError(f'{name}: missing or mismatched CRC for {symbol}')
+            # modpost writes the basename of each non-vmlinux owner into
+            # .modinfo depends. A matching CRC alone cannot load its provider.
+            owner = entry[1]
+            if owner != 'vmlinux' and Path(owner).name.replace('-', '_') not in depends_set:
+                raise ValueError(f'{name}: {symbol} requires {owner}, absent from depends')
         with p.open('rb') as f:
             digest = hashlib.file_digest(f, 'sha256').hexdigest()
         modules[name] = {'path': str(p), 'sha256': digest, 'versioned_imports': len(imports),
-                         'depends': [n.replace('-', '_') for n in info['depends'][0].split(',') if n],
+                         'depends': depends,
                          'softdep': info.get('softdep', []),
                          'firmware': info.get('firmware', [])}
     if len(vermagics) != 1:

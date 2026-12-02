@@ -1,0 +1,73 @@
+name: Annibale native DT qualification
+on:
+  push:
+    branches: [annibale-oss-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  native-dt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: sm8750-modules
+          persist-credentials: false
+      - id: pins
+        name: Read paired source revisions
+        working-directory: sm8750-modules
+        run: |
+          jq -er '["kernel","devicetrees"][] as $k | .[$k].commit |
+            select(test("^[0-9a-f]{40}$")) | "\($k)=\(.)"' configs/annibale-ci-pins.json > "$RUNNER_TEMP/dt-pins"
+          test "$(wc -l < "$RUNNER_TEMP/dt-pins")" -eq 2
+          cat "$RUNNER_TEMP/dt-pins" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: yuwenhua653/android_kernel_xiaomi_sm8750
+          ref: ${{ steps.pins.outputs.kernel }}
+          sparse-checkout: include
+          path: sm8750
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: yuwenhua653/android_kernel_xiaomi_sm8750-devicetrees
+          ref: ${{ steps.pins.outputs.devicetrees }}
+          path: sm8750-devicetrees
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: LineageOS/android_system_libufdt
+          ref: a64ae44a1b04346271632e3779799f3a17dc3d9a
+          sparse-checkout: utils/src
+          path: libufdt
+          persist-credentials: false
+      - name: Build and validate all 32 native DT compositions
+        shell: bash
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get -o Acquire::Retries=2 install -y device-tree-compiler
+          python3 -B -m unittest discover -s sm8750-devicetrees/tools/tests -v
+          python3 -B -m unittest discover -s sm8750-modules/tools/tests -p test_annibale_power_dt.py -v
+          opts=(--kernel "$PWD/sm8750" --modules "$PWD/sm8750-modules"
+                --dtc "$(command -v dtc)" --fdtoverlay "$(command -v fdtoverlay)")
+          python3 -B sm8750-devicetrees/tools/validate_annibale_wireless.py "${opts[@]}" --output reference
+          python3 -B sm8750-devicetrees/tools/build_annibale_dt_images.py "${opts[@]}" \
+            --mkdtimg "$PWD/libufdt/utils/src/mkdtboimg.py" --wireless-input reference --output dt
+          python3 -B sm8750-modules/tools/check_annibale_power_dt.py \
+            --devicetrees sm8750-devicetrees --dt-images dt --report dt/power.json
+      - name: Save native DT qualification results
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: annibale-native-DT-NOT-FLASHABLE
+          path: |
+            dt/README.txt
+            dt/validation.json
+            dt/power.json
+            dt/dtb.img
+            dt/*/dtbo.img
+          if-no-files-found: error
+          retention-days: 14

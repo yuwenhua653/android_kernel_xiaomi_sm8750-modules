@@ -20,6 +20,9 @@ TYPED = {'mboxes': '#mbox-cells', 'clocks': '#clock-cells',
          'power-domains': '#power-domain-cells', 'interconnects': '#interconnect-cells',
          'io-channels': '#io-channel-cells'}
 SINGLE = {'nvmem-cells', 'qcom,qmp', 'qcom,devfreq', 'interrupt-parent'}
+# MPIDRs and SCMI performance domains in the Sun CPU description.
+CPU_DOMAINS = {0x000: 0, 0x100: 0, 0x200: 0, 0x300: 0, 0x400: 0, 0x500: 0,
+               0x10000: 1, 0x10100: 1}
 
 
 def require(value, message):
@@ -46,8 +49,9 @@ def inspect(tree, cells):
         counts[compat] = len(names)
         selected.update({n: nodes[n] for n in names})
     cpus = {n: p for n, p in nodes.items() if p.get('device_type') == b'cpu\0' and enabled(nodes, n)}
-    require(len(cpus) == 8, 'expected eight active SCMI CPUs')
+    require(len(cpus) == len(CPU_DOMAINS), 'expected eight active SCMI CPUs')
     selected.update(cpus)
+    seen_mpidrs = set()
     references = {}
     for name, props in selected.items():
         refs = {}
@@ -55,6 +59,8 @@ def inspect(tree, cells):
             if key not in TYPED and key not in SINGLE and not key.endswith('-supply'):
                 continue
             data, index, items = cells(value), 0, []
+            if key.endswith('-supply'):
+                require(len(data) == 1, f'{name}:{key}: expected one regulator phandle')
             while index < len(data):
                 require(data[index] in ph, f'{name}:{key}: unresolved provider')
                 path = ph[data[index]]
@@ -86,8 +92,16 @@ def inspect(tree, cells):
         if b'qcom,devfreq-cdev' in compat:
             require(len(refs.get('qcom,devfreq', [])) == 1, 'GPU cooling needs devfreq supplier')
         if name in cpus:
+            reg = cells(props.get('reg', b''))
+            require(len(reg) == 2 and reg[0] == 0 and reg[1] in CPU_DOMAINS,
+                    f'{name}: unexpected CPU MPIDR {reg}')
+            mpidr = reg[1]
+            require(mpidr not in seen_mpidrs, f'{name}: duplicate CPU MPIDR {mpidr:#x}')
+            seen_mpidrs.add(mpidr)
             clocks = refs.get('clocks', [])
-            require(len(clocks) == 1 and clocks[0]['args'] in ([0], [1]), 'CPU clock must use SCMI performance domain')
+            domain = CPU_DOMAINS[mpidr]
+            require(len(clocks) == 1 and clocks[0]['args'] == [domain],
+                    f'{name}: expected SCMI performance domain {domain}')
             provider = nodes[clocks[0]['provider']]
             require(cells(provider.get('reg', b'')) == [0x13], 'CPU clock is not SCMI performance protocol 0x13')
     return {'active_nodes': counts, 'cpus': len(cpus), 'references': references}

@@ -11,6 +11,9 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import struct
+
+from verify_annibale_modules import module_info
 
 
 def coverage(stock, source):
@@ -26,6 +29,20 @@ def coverage(stock, source):
             continue
         if actual != item["sha256"]:
             invalid.append({"name": name, "error": "source ELF hash changed"})
+            continue
+        try:
+            info, _ = module_info(path)
+            elf_name = info["name"][0].replace("-", "_")
+            if elf_name != name:
+                raise ValueError(f"report names {name}, but ELF identifies as {elf_name}")
+            magic = info["vermagic"][0]
+            words = magic.split()
+            if not words or (source.get("release") and words[0] != source["release"]):
+                raise ValueError("source ELF release differs from build report")
+            if source.get("vermagic") and magic != source["vermagic"]:
+                raise ValueError("source ELF vermagic differs from build report")
+        except (ValueError, OSError, struct.error) as exc:
+            invalid.append({"name": name, "error": str(exc)})
             continue
         valid[name] = {"path": str(path), "sha256": actual}
     covered = required & valid.keys()

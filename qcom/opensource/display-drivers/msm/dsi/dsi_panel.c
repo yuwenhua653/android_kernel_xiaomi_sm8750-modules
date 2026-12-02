@@ -63,6 +63,25 @@ static void dsi_panel_annibale_power_off_delay(struct dsi_panel *panel)
 		usleep_range(5000, 5100);
 }
 
+/* The shipping P11 descriptions supply this threshold in controller DBV units. */
+static void dsi_panel_parse_annibale_hbm(struct dsi_panel *panel)
+{
+	struct dsi_parser_utils *utils = &panel->utils;
+	u64 id;
+	u32 level;
+
+	panel->annibale.normal_max = 0;
+	if (panel->host_config.ext_bridge_mode ||
+	    panel->bl_config.type != DSI_BACKLIGHT_DCS ||
+	    utils->read_u64(utils->data, "mi,panel-id", &id) ||
+	    (id != 0x005031315042020bULL && id != 0x0050313150420d0aULL) ||
+	    utils->read_u32(utils->data, "mi,max-brightness-normal", &level))
+		return;
+
+	if (level && level < panel->bl_config.bl_max_level)
+		panel->annibale.normal_max = level;
+}
+
 static int dsi_panel_parse_annibale(struct dsi_panel *panel)
 {
 	struct dsi_parser_utils *utils = &panel->utils;
@@ -4266,6 +4285,7 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
 			goto error;
 	}
 
+	dsi_panel_parse_annibale_hbm(panel);
 	/* Invalid opt-in configuration must not be silently ignored. */
 	rc = dsi_panel_parse_annibale(panel);
 	if (rc) {
