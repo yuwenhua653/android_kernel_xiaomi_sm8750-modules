@@ -74,6 +74,9 @@ int ipclite_test_msg_send(int32_t proc_id, uint64_t data);
  */
 int ipclite_register_test_client(IPCLite_Client cb_func_ptr, void *priv);
 
+/* Process context only. Waits for any IRQ using this registration to finish. */
+void ipclite_unregister_test_client(IPCLite_Client cb_func_ptr, void *priv);
+
 /**
  * get_global_partition_info() - Gets info about IPCMEM's global partitions.
  *

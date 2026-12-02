@@ -67,11 +67,12 @@ static void flush_workqueue(struct workqueue_struct *w) { assert(w); }
 static bool queue_work(struct workqueue_struct *w, struct work_struct *work)
 { assert(work->fn); w->queued++; work->pending = true; return true; }
 void schedule_resume_suspend_work(s8 id, bool resume);
-static void panel_event_notifier_unregister(void *p)
+static void panel_event_notifier_unregister_sync(void *p)
 {
     int id = p == &cookie[0] ? 0 : 1;
     assert(p && !IS_ERR(p));
     assert(!xiaomi_touch.xiaomi_touch_data[id].panel_notifier_active);
+    assert(xiaomi_panel_lifecycle_lock && !xiaomi_panel_work_lock);
     unregistrations++;
     if (inject_late_callback) schedule_resume_suspend_work(id, true);
 }
@@ -134,7 +135,7 @@ int main(void)
     inject_late_callback = true;
     xiaomi_unregister_panel_notifier(&dev[0], 0);
     assert(unregistrations == 1 && cancels == 2 && queues[0].queued == 1);
-    schedule_resume_suspend_work(0, false); /* Copied callback after unregister returns. */
+    schedule_resume_suspend_work(0, false); /* Direct PM request while registration is inactive. */
     assert(queues[0].queued == 1);
     xiaomi_unregister_panel_notifier(&dev[0], 0); /* Idempotent. */
     assert(unregistrations == 1 && cancels == 2);

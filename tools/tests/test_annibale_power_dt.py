@@ -60,5 +60,28 @@ class PowerSupplierTests(unittest.TestCase):
             self.inspect()
 
 
+class ChargingBusTests(unittest.TestCase):
+    def test_bus_and_charge_pump_constraints(self):
+        pins = '/pinctrl'
+        nodes = {'/': {}, '/bus5': {}, '/bus6': {},
+                 pins: {'phandle': encode(15), '#gpio-cells': encode(2)}}
+        symbols = {'tlmm': pins, 'qupv3_se5_i2c': '/bus5', 'qupv3_se6_i2c': '/bus6'}
+        pump = {'compatible': b'sc8585_master\0', 'reg': encode(0x6e), 'ic_role': encode(0),
+                'cp-int': encode(15, 68, 0), 'cp-nlpm-gpio': encode(15, 110, 0)}
+        for prop in ('bus-ovp-threshold', 'usb-ovp-threshold', 'bus-ocp-threshold'):
+            pump[prop] = encode(300, 200, 100)
+        nodes['/bus5/cp'] = pump
+        nodes['/bus5/gauge'] = {'compatible': b'ti,bq27z561_master\0', 'reg': encode(0x55)}
+        nodes['/bus6/boost'] = {'compatible': b'hl7603\0', 'reg': encode(0x77)}
+        tree = SimpleNamespace(nodes=nodes, symbol=symbols.__getitem__)
+        self.assertEqual(power.inspect_charger(tree, decode)['sc8585_master'], '/bus5/cp')
+        for node, prop, value in ((pump, 'cp-int', encode(3, 68, 0)),
+                                  (pump, 'bus-ovp-threshold', encode(300, 200)),
+                                  (nodes['/bus5'], 'status', b'disabled\0'),
+                                  (nodes['/bus6/boost'], 'reg', encode(0x55))):
+            with self.subTest(prop=prop), patch.dict(node, {prop: value}), self.assertRaises(ValueError):
+                power.inspect_charger(tree, decode)
+
+
 if __name__ == '__main__':
     unittest.main()

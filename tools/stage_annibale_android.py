@@ -19,6 +19,7 @@ from check_annibale_audio_assets import check as check_assets
 from check_annibale_rom_paths import check_build_inputs, digest
 from annibale_power import check_config
 from plan_annibale_modules import PARTITIONS, module_name, resolve
+from prepare_annibale_oss_policy import check_board_alias
 from verify_annibale_modules import module_info, sections, verify
 
 MOUNTS = {'vendor_boot': '', 'system_dlkm': 'system', 'vendor_dlkm': 'vendor'}
@@ -53,7 +54,7 @@ def check_stripped(source, destination):
     return {s: len(before[s]) for s in ('.BTF', '.BTF.ext') if s in before}
 
 
-def validate_dep(text, entries, verification):
+def validate_dep(text, entries, verification, preloaded=()):
     """All generated references must be installed; check actual ELF hard deps too."""
     paths = {runtime_path(e): e['name'] for e in entries}
     names = {v: k for k, v in paths.items()}
@@ -75,7 +76,10 @@ def validate_dep(text, entries, verification):
     for path, name in paths.items():
         for dep in verification['modules'][name]['depends']:
             dep = module_name(dep)
-            if dep in names and names[dep] not in parsed[path]:
+            if dep not in names:
+                if dep not in preloaded:
+                    raise ValueError(f'hard dependency outside index and preload set: {name} -> {dep}')
+            elif names[dep] not in parsed[path]:
                 raise ValueError(f'depmod omitted hard dependency: {name} -> {dep}')
     return {'module_records': len(parsed), 'dependency_references': sum(map(len, parsed.values()))}
 
@@ -140,6 +144,7 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
         raise ValueError('output overlaps source/build trees')
     report = {'schema_version': 1, 'status': 'android_stage_passed', 'flashable': False,
               'complete_device': False, 'audio_variant': plan['audio_variant'],
+              'oss_profile': plan.get('oss_profile'),
               'scope': policy.get('scope', 'Partial native source qualification'),
               'release': plan['release'], 'kernel_input_sha256': inputs,
               'policy_sha256': digest(policy_path), 'tools': {
@@ -170,12 +175,16 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
             else:
                 shutil.copyfile(source, dest)
             btf = check_stripped(source, dest)
-            if module_info(dest)[0].get('name') != [module_name(dest.stem)]:
+            info, _ = module_info(dest)
+            if info.get('name') != [module_name(dest.stem)]:
                 raise ValueError('loader basename does not match the actual kernel module name')
             report['modules'].append({'name': entry['name'], 'destination': entry['destination'],
                                       'source_sha256': entry['sha256'], 'installed_sha256': digest(dest),
                                       'stripped': stripped, 'source_size': source.stat().st_size,
                                       'installed_size': dest.stat().st_size, 'btf_sections': btf})
+            alias = check_board_alias(policy, entry['name'], info.get('alias', ()))
+            if alias:
+                report['modules'][-1]['board_of_alias'] = alias
         for partition in PARTITIONS:
             own = [e for e in plan['entries'] if e['partition'] == partition]
             extra = [e for e in plan['entries'] if e['partition'] == 'system_dlkm'] if partition == 'vendor_dlkm' else []
@@ -200,7 +209,8 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
                 dep = (root / 'modules.dep').read_text()
                 dep = re.sub(r'([^:\s]*lib/modules/[^:\s]+)', r'/\1', dep)
                 # Apply the Android absolute-path rewrite to each line, never across newlines.
-                checked = validate_dep(dep, own + extra, verification)
+                preloaded = set(plan['partitions']['vendor_boot']) if partition != 'vendor_boot' else set()
+                checked = validate_dep(dep, own + extra, verification, preloaded)
                 target = temp / partition / 'lib/modules'
                 (target / 'modules.dep').write_text(dep)
                 for name in ('modules.alias', 'modules.softdep'):

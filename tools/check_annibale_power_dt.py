@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import sys
 
+from annibale_native_dt import read_profile
+
 COMPAT = {'qcom,lpm-cluster-dev': 3, 'qcom,regulator-ocp-notifier': 1,
           'qcom,cpufreq-thermal': 1, 'qcom,tsens-v2': 4,
           'qcom,thermal-pause': 1, 'qcom,cpufreq-cdev': 1,
@@ -37,6 +39,32 @@ def enabled(nodes, path):
         if path == '/':
             return True
         path = path.rsplit('/', 1)[0] or '/'
+
+
+def inspect_charger(tree, cells):
+    nodes = tree.nodes
+    devices = {}
+    for compatible, bus, address in (('sc8585_master', 'qupv3_se5_i2c', 0x6e),
+                                     ('ti,bq27z561_master', 'qupv3_se5_i2c', 0x55),
+                                     ('hl7603', 'qupv3_se6_i2c', 0x77)):
+        matches = [p for p, n in nodes.items() if compatible.encode() in
+                   n.get('compatible', b'').split(b'\0') and enabled(nodes, p)]
+        require(len(matches) == 1, f'{compatible}: expected one active device')
+        path = matches[0]
+        require(path.rsplit('/', 1)[0] == tree.symbol(bus) and cells(nodes[path]['reg']) == [address],
+                f'{compatible}: wrong I2C controller or address')
+        devices[compatible] = path
+    pump = nodes[devices['sc8585_master']]
+    require(cells(pump.get('ic_role', b'')) == [0], 'charge pump is not configured as master')
+    tlmm = tree.symbol('tlmm')
+    require(enabled(nodes, tlmm) and cells(nodes[tlmm]['#gpio-cells']) == [2], 'missing TLMM GPIO provider')
+    phandle = cells(nodes[tlmm]['phandle'])
+    for prop, pin in (('cp-int', 68), ('cp-nlpm-gpio', 110)):
+        require(cells(pump.get(prop, b'')) == phandle + [pin, 0], f'{prop}: wrong TLMM pin or flags')
+    for prop in ('bus-ovp-threshold', 'usb-ovp-threshold', 'bus-ocp-threshold'):
+        limits = cells(pump.get(prop, b''))
+        require(len(limits) == 3 and all(limits), f'{prop}: missing charge-pump mode limits')
+    return devices
 
 
 def inspect(tree, cells):
@@ -115,14 +143,20 @@ def main():
     args = ap.parse_args()
     sys.path.insert(0, str(args.devicetrees / 'tools'))
     from annibale_fdt import Fdt, cells
+    report = json.loads((args.dt_images / 'validation.json').read_text())
     results = {}
     for family in ('tfa', 'sia'):
         for mode in ('default', 'native'):
-            for base in ('sun', 'sun-v2', 'sun-tp', 'sun-tp-v2', 'sunp', 'sunp-v2', 'sunp-tp', 'sunp-tp-v2'):
+            _, _, merged_hashes = read_profile(args.dt_images, report, family, mode)
+            for base, expected_hash in merged_hashes.items():
                 path = args.dt_images / f'{family}-{mode}' / (base + '.dtb')
                 data = path.read_bytes()
-                result = inspect(Fdt(data), cells)
-                result['sha256'] = hashlib.sha256(data).hexdigest()
+                actual_hash = hashlib.sha256(data).hexdigest()
+                require(actual_hash == expected_hash, 'merged DTB differs from image qualification: ' + str(path))
+                tree = Fdt(data)
+                result = inspect(tree, cells)
+                result['charging_devices'] = inspect_charger(tree, cells)
+                result['sha256'] = actual_hash
                 results[str(path.relative_to(args.dt_images))] = result
     args.report.write_text(json.dumps({'status': 'power_dt_passed', 'hardware_verified': False, 'dtbs': results}, indent=2) + '\n')
     print(f'PASS: {len(results)} merged DTBs; power/thermal nodes and typed suppliers; runtime unverified')

@@ -17,6 +17,7 @@ import sys
 import uuid
 
 from annibale_ramdisk import read_newc, require, vendor_v4
+from annibale_native_dt import read_profile
 from check_annibale_erofs import inspect as inspect_erofs
 from prepare_annibale_boot_candidate import assemble, STOCK_SHA
 from prepare_annibale_ramdisk_fragment import STOCK_VENDOR_BOOT_SHA
@@ -48,6 +49,28 @@ def verify_stage(stage):
     require(result['status'] == 'android_stage_passed' and result['complete_device'] is False,
             'requires partial source-native qualified stage')
     return result
+
+
+def verify_early_files(entries, ramdisk):
+    regular = {name: entry for name, entry in entries.items() if stat.S_ISREG(entry['mode'])}
+    staged = {p.relative_to(ramdisk).as_posix(): p for p in ramdisk.rglob('*') if p.is_file()}
+    require('lib/modules/modules.load' in staged and regular.keys() == staged.keys(),
+            'module fragment differs from the staged file set')
+    for name, entry in regular.items():
+        require(entry['data'] == staged[name].read_bytes(), 'early module bytes differ: ' + name)
+
+
+def verify_native_header(stock, image, layout, cmdline, platform_size, dlkm_size):
+    require(len(image) < len(stock), 'native vendor_boot exceeds the original partition')
+    for offset, size in ((16, 8), (2076, 4), (2104, 8)):
+        require(image[offset:offset + size] == stock[offset:offset + size],
+                'native vendor_boot load address changed')
+    require(layout['cmdline'] == cmdline, 'native vendor_boot command line changed')
+    entries = layout['entries']
+    contract = [(e['type'], e['name'], e['offset'], e['size']) for e in entries]
+    require(contract == [(1, '', 0, platform_size), (3, 'dlkm', platform_size, dlkm_size)],
+            'native vendor ramdisk names, types or extents changed')
+    require(all(e['board_id'] == [0] * 16 for e in entries), 'board-specific native ramdisk selector')
 
 
 def check_fstab(text):
@@ -91,7 +114,6 @@ def main():
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(args.devicetrees.resolve() / 'tools'))
-    from build_annibale_dt_images import parse_bases, parse_table, selection_matrix
     stage = args.stage.resolve()
     staged = verify_stage(stage)
     family = staged['audio_variant']
@@ -103,16 +125,9 @@ def main():
                           ('bootconfig-native-candidate.txt', 'bootconfig_sha256')]:
         require(file_sha(args.fragment / filename) == fragment[key], 'fragment changed: ' + filename)
     early = read_newc((args.fragment / 'vendor_dlkm_fragment.cpio').read_bytes())
-    for name, entry in early.items():
-        if stat.S_ISREG(entry['mode']):
-            require(entry['data'] == (stage / 'vendor_boot' / name).read_bytes(), 'early module bytes differ')
+    verify_early_files(early, stage / 'vendor_boot')
     dt_report = json.loads((args.dt_images / 'validation.json').read_text())
-    profile = family + '-' + args.display_mode
-    dtb, dtbo = (args.dt_images / 'dtb.img').read_bytes(), (args.dt_images / profile / 'dtbo.img').read_bytes()
-    require(dt_report['status'] == 'passed' and sha(dtb) == dt_report['dtb_sha256'] and
-            sha(dtbo) == dt_report['profiles'][profile]['dtbo_sha256'], 'stale DT container')
-    parse_bases(dtb)
-    selection_matrix(parse_table(dtbo))
+    dtb, dtbo, _ = read_profile(args.dt_images, dt_report, family, args.display_mode)
     for name in ('.config', 'arch/arm64/boot/Image', 'Module.symvers', 'include/config/kernel.release'):
         require(file_sha(args.kernel_out / name) == staged['kernel_input_sha256'][name], 'kernel/stage input mismatch')
     config = (args.kernel_out / '.config').read_text().splitlines()
@@ -164,7 +179,8 @@ def main():
          '--vendor_boot', out / 'vendor_boot.img'], 'mkbootimg.log')
     vb = (out / 'vendor_boot.img').read_bytes()
     sections, layout = vendor_v4(vb)
-    require(len(vb) < len(stock_vb) and [e['type'] for e in layout['entries']] == [1, 3], 'invalid vendor_boot size/types')
+    verify_native_header(stock_vb, vb, layout, cmdline, (out / 'platform.lz4').stat().st_size,
+                         (args.fragment / 'vendor_dlkm_fragment.lz4').stat().st_size)
     require(sections['dtb'] == dtb and sections['bootconfig'] == bootconfig, 'vendor_boot DT/config bytes changed')
     for index, expected in enumerate((platform_cpio, (args.fragment / 'vendor_dlkm_fragment.cpio').read_bytes())):
         entry = layout['entries'][index]

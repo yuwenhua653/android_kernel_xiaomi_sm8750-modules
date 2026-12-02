@@ -51,6 +51,8 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 install -y device-tree-compiler
           python3 -B -m unittest discover -s sm8750-devicetrees/tools/tests -v
           python3 -B -m unittest discover -s sm8750-modules/tools/tests -p test_annibale_power_dt.py -v
+          PYTHONPATH="$PWD/sm8750-devicetrees/tools" python3 -B -m unittest discover \
+            -s sm8750-modules/tools/tests -p test_annibale_native_handoff.py -v
           opts=(--kernel "$PWD/sm8750" --modules "$PWD/sm8750-modules"
                 --dtc "$(command -v dtc)" --fdtoverlay "$(command -v fdtoverlay)")
           python3 -B sm8750-devicetrees/tools/validate_annibale_wireless.py "${opts[@]}" --output reference
@@ -58,6 +60,8 @@ jobs:
             --mkdtimg "$PWD/libufdt/utils/src/mkdtboimg.py" --wireless-input reference --output dt
           python3 -B sm8750-modules/tools/check_annibale_power_dt.py \
             --devicetrees sm8750-devicetrees --dt-images dt --report dt/power.json
+          python3 -B sm8750-modules/tools/check_annibale_spu_dt.py \
+            --devicetrees sm8750-devicetrees --dt-images dt --report dt/spu.json
       - name: Save native DT qualification results
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -67,6 +71,7 @@ jobs:
             dt/README.txt
             dt/validation.json
             dt/power.json
+            dt/spu.json
             dt/dtb.img
             dt/*/dtbo.img
           if-no-files-found: error

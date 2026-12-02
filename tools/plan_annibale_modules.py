@@ -18,6 +18,7 @@ import tempfile
 from annibale_spu import check_plan as check_spu_plan
 from annibale_power import check_plan
 from check_annibale_rom_paths import check_build_inputs, digest
+from prepare_annibale_oss_policy import check_oss_plan
 from verify_annibale_modules import verify
 
 PARTITIONS = ('vendor_boot', 'system_dlkm', 'vendor_dlkm')
@@ -143,6 +144,7 @@ def resolve(verification, policy, builtins):
     if selected != owners.keys():
         raise ValueError(f'ownership must match dependency closure; missing={sorted(selected - owners.keys())}, '
                          f'extra={sorted(owners.keys() - selected)}')
+    check_oss_plan(policy, modules, owners, board, builtins)
     for edge in edges:
         a, b = edge['before'], edge['after']
         if PARTITIONS.index(owners[a]) > PARTITIONS.index(owners[b]):
@@ -178,6 +180,7 @@ def resolve(verification, policy, builtins):
             'audio_variant': audio_variant, 'wireless_profile': wireless_profile,
             'power_profile': policy.get('power_profile'),
             'spu_profile': policy.get('spu_profile'),
+            'oss_profile': policy.get('oss_profile'),
             'complete_device': False, 'flashable': False, 'release': verification['release'],
             'selected_module_count': len(selected), 'roots': roots,
             'partitions': {p: [n for n in order if owners[n] == p] for p in PARTITIONS},

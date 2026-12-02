@@ -122,8 +122,16 @@ def build_options(kernel, stage, profile='media'):
         ]
     if profile == 'audio':
         options += ['CONFIG_XIAOMI_ANNIBALE_AUDIO=y',
-                    'CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES=m']
+                    'CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES=m',
+                    'CONFIG_XIAOMI_ANNIBALE_IPCLITE_TEST=m']
     return options
+
+
+def verify_synx_ipclite_test(stage, modules):
+    module = modules.get('ipclite_test', {})
+    expected = stage / 'qcom/opensource/synx-kernel/msm/synx/test/ipclite_test.ko'
+    if module.get('path') != str(expected) or 'ipclite' not in module.get('depends', []):
+        raise ValueError('missing verified SYNX ipclite_test.ko linked against ipclite')
 
 
 def main():
@@ -291,6 +299,7 @@ def main():
                                    'rmnet_sch', 'rmnet_shs', 'rmnet_wlan'}
             if args.profile == 'audio':
                 required_names |= {'tfa98xx_dlkm', 'sia91xx_dlkm', 'sia91xx_tuning_dlkm'}
+                verify_synx_ipclite_test(stage, report['modules'])
             if args.experimental_sla:
                 required_names.add('sla')
             missing = required_names - report['modules'].keys()

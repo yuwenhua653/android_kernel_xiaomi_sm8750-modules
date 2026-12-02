@@ -1342,14 +1342,16 @@ static int ipclite_test_sysfs_node_setup(void)
 	sysfs_dir = kobject_create_and_add("ipclite_test", kernel_kobj);
 	if (sysfs_dir == NULL) {
 		pr_err("Cannot create sysfs directory\n");
-		return -ENOENT;
+		return -ENOMEM;
 	}
 
 	ret = sysfs_create_file(sysfs_dir, &ipclite_test_params.attr);
 	if (ret) {
 		pr_err("Cannot create sysfs file for ipclite test module. Error - %d\n",
 			ret);
-		return -ENOENT;
+		kobject_put(sysfs_dir);
+		sysfs_dir = NULL;
+		return ret;
 	}
 	return 0;
 }
@@ -1373,7 +1375,7 @@ static int __init ipclite_test_init(void)
 	ret = ipclite_test_sysfs_node_setup();
 	if (ret != 0) {
 		pr_err("Failed to create sysfs interface\n");
-		goto bail;
+		ipclite_unregister_test_client(ipclite_test_callback_fn, NULL);
 	}
 
 bail:
@@ -1384,7 +1386,9 @@ static void __exit ipclite_test_exit(void)
 {
 	pr_info("Removing IPCLite Test Module\n");
 	sysfs_remove_file(sysfs_dir, &ipclite_test_params.attr);
+	ipclite_unregister_test_client(ipclite_test_callback_fn, NULL);
 	kobject_put(sysfs_dir);
+	sysfs_dir = NULL;
 }
 
 module_init(ipclite_test_init);

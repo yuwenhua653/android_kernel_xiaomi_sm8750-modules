@@ -25,6 +25,11 @@ jobs:
             CC="$compiler" python3 -m unittest discover -s tools/tests -p test_annibale_offload_flow.py -v
             CC="$compiler" python3 -m unittest discover -s tools/tests -p test_annibale_network_controls.py -v
           done
+          python3 -m unittest discover -s tools/tests -p test_stage_annibale_android.py -v
+          python3 -m unittest discover -s tools/tests -p test_annibale_oss_policy.py -v
+          python3 -B -m unittest discover -s tools/tests -p test_annibale_touch_runtime.py -v
+          python3 -B -m unittest discover -s tools/tests -p test_annibale_ipclite.py -v
+          python3 -B -m unittest discover -s tools/tests -p test_build_annibale_modules.py -k IpcliteBuildTests -v
           python3 -m unittest discover -s tools/tests -p test_annibale_rmnet_lifecycle.py -v
           python3 -m unittest discover -s tools/tests -p test_annibale_ci_toolchain.py -v
           python3 -m unittest discover -s tools/tests -p test_verify_annibale_modules.py -v
@@ -104,6 +109,55 @@ jobs:
         with:
           name: annibale-oss-ARM64-NOT-FLASHABLE
           path: ${{ env.ANNIBALE_BUILD_ROOT }}/artifacts/annibale-oss-ARM64-NOT-FLASHABLE.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Stage and check normal-boot partition load lists for TFA and SIA
+        shell: bash
+        run: |
+          cd "$ANNIBALE_BUILD_ROOT"
+          shopt -s nullglob
+          external=(out/external/modules-*)
+          test "${#external[@]}" -eq 1
+          test -f "${external[0]}/verification.json"
+          pins=sm8750-modules/configs/annibale-ci-pins.json
+          depmod="pinned-tools/$(jq -er '.toolchains["kernel-tools"] | .name + "/" + .subdir' "$pins")/bin/depmod"
+          strip="pinned-tools/$(jq -er '.toolchains.clang | .name + "/" + .subdir' "$pins")/bin/llvm-strip"
+          mkdir -p native-stages
+          stage_family() {
+            local family="$1"
+            python3 -B sm8750-modules/tools/prepare_annibale_oss_policy.py \
+              --base "sm8750-modules/Documentation/xiaomi/annibale-spu-${family}-partitions.json" \
+              --output "native-stages/${family}-policy.json" || return 1
+            python3 -u sm8750-modules/tools/stage_annibale_android.py \
+              --kernel-out out/kernel --module-stage "${external[0]}" \
+              --policy "native-stages/${family}-policy.json" --output "native-stages/$family" \
+              --depmod "$depmod" --strip "$strip" || return 1
+            tar -czf "artifacts/annibale-native-${family}-SOURCE-STAGE.tar.gz" -C native-stages "$family" "${family}-policy.json"
+          }
+          result=0
+          for family in tfa sia; do
+            stage_family "$family" 2>&1 | tee "native-stages/${family}.log" || result=1
+          done
+          exit "$result"
+      - name: Save native stage diagnostics
+        if: always() && env.ANNIBALE_BUILD_ROOT != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: annibale-native-stage-diagnostics
+          path: |
+            ${{ env.ANNIBALE_BUILD_ROOT }}/native-stages/*.log
+            ${{ env.ANNIBALE_BUILD_ROOT }}/native-stages/*-policy.json
+            ${{ env.ANNIBALE_BUILD_ROOT }}/native-stages/*/validation.json
+            ${{ env.ANNIBALE_BUILD_ROOT }}/native-stages/*/manifest.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Save verified native source stages
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: annibale-native-source-stages-NOT-FLASHABLE
+          path: ${{ env.ANNIBALE_BUILD_ROOT }}/artifacts/annibale-native-*-SOURCE-STAGE.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

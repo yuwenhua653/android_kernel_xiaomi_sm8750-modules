@@ -9,6 +9,8 @@
 #include <linux/interrupt.h>
 #include <linux/irqdomain.h>
 #include <linux/platform_device.h>
+#include <linux/mutex.h>
+#include <linux/rcupdate.h>
 
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -25,7 +27,9 @@
 
 static struct ipclite_info *ipclite;
 static struct ipclite_client synx_client;
-static struct ipclite_client test_client;
+static DEFINE_MUTEX(test_client_lock);
+static struct ipclite_client test_client_slot;
+static struct ipclite_client __rcu *test_client;
 static struct ipclite_debug_info *ipclite_dbg_info;
 static struct ipclite_debug_struct *ipclite_dbg_struct;
 static struct ipclite_debug_inmem_buf *ipclite_dbg_inmem;
@@ -564,6 +568,7 @@ static int ipclite_rx_data(struct ipclite_channel *channel, size_t avail)
 
 static int ipclite_rx_test_data(struct ipclite_channel *channel, size_t avail)
 {
+	struct ipclite_client *client;
 	int ret = 0;
 	uint64_t data = 0;
 
@@ -575,11 +580,11 @@ static int ipclite_rx_test_data(struct ipclite_channel *channel, size_t avail)
 
 	ipclite_rx_peak(channel, &data, sizeof(data));
 
-	if (test_client.reg_complete == 1) {
-		if (test_client.callback)
-			test_client.callback(channel->remote_pid, data,
-								test_client.priv_data);
-	}
+	rcu_read_lock();
+	client = rcu_dereference(test_client);
+	if (client)
+		client->callback(channel->remote_pid, data, client->priv_data);
+	rcu_read_unlock();
 	ipclite_rx_advance(channel, ALIGN(sizeof(data), 8));
 	return ret;
 }
@@ -1524,11 +1529,15 @@ static int ipclite_register_test_client_v0(IPCLite_Client cb_func_ptr, void *pri
 		return -EINVAL;
 	}
 
-	test_client.callback = cb_func_ptr;
-	test_client.priv_data = priv;
-	test_client.reg_complete = 1;
-
-	IPCLITE_OS_LOG(IPCLITE_DBG, "Test Client Registration Completed\n");
+	mutex_lock(&test_client_lock);
+	if (rcu_access_pointer(test_client)) {
+		mutex_unlock(&test_client_lock);
+		return -EBUSY;
+	}
+	test_client_slot.callback = cb_func_ptr;
+	test_client_slot.priv_data = priv;
+	rcu_assign_pointer(test_client, &test_client_slot);
+	mutex_unlock(&test_client_lock);
 
 	return 0;
 }
@@ -1699,6 +1708,22 @@ int ipclite_register_test_client(IPCLite_Client cb_func_ptr, void *priv)
 	return api_list_t.register_test_client(cb_func_ptr, priv);
 }
 EXPORT_SYMBOL(ipclite_register_test_client);
+
+void ipclite_unregister_test_client(IPCLite_Client cb_func_ptr, void *priv)
+{
+	mutex_lock(&test_client_lock);
+	if (rcu_access_pointer(test_client) &&
+	    test_client_slot.callback == cb_func_ptr &&
+	    test_client_slot.priv_data == priv) {
+		RCU_INIT_POINTER(test_client, NULL);
+		/* Keep the slot immutable until the last IRQ callback returns. */
+		synchronize_rcu();
+		test_client_slot.callback = NULL;
+		test_client_slot.priv_data = NULL;
+	}
+	mutex_unlock(&test_client_lock);
+}
+EXPORT_SYMBOL_GPL(ipclite_unregister_test_client);
 
 int ipclite_msg_send(int32_t proc_id, uint64_t data)
 {

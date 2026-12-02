@@ -164,8 +164,12 @@ class DepmodTests(unittest.TestCase):
         self.good = '/system/lib/modules/base.ko:\n/vendor/lib/modules/codec.ko: /system/lib/modules/base.ko\n'
 
     def test_android_mount_aliases_and_preloaded_provider(self):
-        checked = validate_dep(self.good, self.entries, self.verification)
+        checked = validate_dep(self.good, self.entries, self.verification, {'boot_core'})
         self.assertEqual(checked['dependency_references'], 1)
+
+    def test_uninstalled_provider_cannot_be_assumed_preloaded(self):
+        with self.assertRaisesRegex(ValueError, 'outside index and preload set'):
+            validate_dep(self.good, self.entries, self.verification)
 
     def test_invalid_or_missing_dependencies_rejected(self):
         for text in (self.good.replace('/system/lib', '/system_dlkm/lib'),
@@ -175,7 +179,7 @@ class DepmodTests(unittest.TestCase):
                      self.good.replace('/system/lib/modules/base.ko:', '/system/lib/modules/../base.ko:')):
             with self.subTest(text=text):
                 with self.assertRaises(ValueError):
-                    validate_dep(text, self.entries, self.verification)
+                    validate_dep(text, self.entries, self.verification, {'boot_core'})
 
     def test_make_example_is_parseable_and_rejects_previous_owners(self):
         with tempfile.TemporaryDirectory() as directory:

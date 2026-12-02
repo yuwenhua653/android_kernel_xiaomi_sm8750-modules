@@ -1019,7 +1019,7 @@ void xiaomi_unregister_panel_notifier(struct device *dev, s8 touch_id)
 		mutex_unlock(&xiaomi_panel_work_lock);
 		goto out;
 	}
-	/* Qualcomm unregister does not wait for a callback already in flight. */
+	/* Close admission before draining callbacks and cancelling their work. */
 	xiaomi_touch_data->panel_notifier_active = false;
 	mutex_unlock(&xiaomi_panel_work_lock);
 	cancel_delayed_work_sync(&xiaomi_touch_data->panel_notifier_register_work);
@@ -1030,7 +1030,7 @@ void xiaomi_unregister_panel_notifier(struct device *dev, s8 touch_id)
 #else
 #if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 	if (!IS_ERR_OR_NULL(xiaomi_touch_data->notifier_cookie))
-		panel_event_notifier_unregister(xiaomi_touch_data->notifier_cookie);
+		panel_event_notifier_unregister_sync(xiaomi_touch_data->notifier_cookie);
 #endif
 #endif
 	xiaomi_touch_data->notifier_cookie = NULL;

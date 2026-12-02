@@ -2,12 +2,47 @@
 """Shared driver sources must not escape or disappear from the snapshot."""
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from build_annibale_modules import sha256, validate_stage
+from build_annibale_modules import build_options, sha256, validate_stage, verify_synx_ipclite_test
+
+MAKE = shutil.which('make') or shutil.which('mingw32-make')
+
+
+class IpcliteBuildTests(unittest.TestCase):
+    def test_audio_profile_is_the_only_opt_in(self):
+        for profile in ('media', 'platform', 'network', 'audio'):
+            options = build_options(Path('kernel'), Path('stage'), profile)
+            self.assertIn('CONFIG_DISABLE_TEST_MODULES=y', options)
+            self.assertEqual('CONFIG_XIAOMI_ANNIBALE_IPCLITE_TEST=m' in options, profile == 'audio')
+
+    @unittest.skipUnless(MAKE, 'GNU make is needed to evaluate Kbuild')
+    def test_synx_object_selection(self):
+        repo = Path(__file__).resolve().parents[2]
+        rules = ('include qcom/opensource/synx-kernel/msm/Kbuild\n'
+                 '$(info selected=$(obj-m))\nselection:;\n')
+        for sun, disable, opt_in, selected in [('y', 'y', 'm', True), ('y', 'y', '', False),
+                                              ('n', 'y', 'm', False), ('n', 'n', '', True)]:
+            result = subprocess.run([MAKE, '-f', '-', 'selection', f'CONFIG_ARCH_SUN={sun}',
+                                     f'CONFIG_DISABLE_TEST_MODULES={disable}',
+                                     f'CONFIG_XIAOMI_ANNIBALE_IPCLITE_TEST={opt_in}'],
+                                    cwd=repo, input=rules, text=True, check=True, capture_output=True)
+            objects = next(line.removeprefix('selected=').split() for line in result.stdout.splitlines()
+                           if line.startswith('selected='))
+            self.assertEqual(objects.count('synx/test/ipclite_test.o'), int(selected))
+
+    def test_verified_artifact_and_provider(self):
+        stage = Path('stage')
+        expected = str(stage / 'qcom/opensource/synx-kernel/msm/synx/test/ipclite_test.ko')
+        verify_synx_ipclite_test(stage, {'ipclite_test': {'path': expected, 'depends': ['ipclite']}})
+        for modules in [{}, {'ipclite_test': {'path': expected, 'depends': []}},
+                        {'ipclite_test': {'path': 'other/ipclite_test.ko', 'depends': ['ipclite']}}]:
+            with self.assertRaisesRegex(ValueError, 'ipclite_test.ko'):
+                verify_synx_ipclite_test(stage, modules)
 
 
 class SourceSnapshotTests(unittest.TestCase):
