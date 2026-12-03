@@ -29,6 +29,13 @@ class OssPolicyTests(unittest.TestCase):
             extended = extend(base)
             self.assertNotIn('oss_profile', base)
             self.assertEqual(extended['oss_profile'], PROFILE)
+            owners = {item['name']: item['partition'] for item in extended['ownership']}
+            for name in ('mi_cam', 'cameralog', 'cameramsger', 'hardwareinfo', 'typec_analog_acc_dlkm'):
+                self.assertEqual(owners[name], 'vendor_dlkm')
+            self.assertEqual(owners['sched_penalty'], 'vendor_boot')
+            self.assertEqual(owners['bootinfo'], 'vendor_boot')
+            self.assertTrue({'mi_cam', 'cameralog', 'cameramsger', 'sched_penalty'} <= set(extended['roots']))
+            self.assertNotIn('typec_analog_acc_dlkm', extended['roots'])
             self.assertEqual(extend_sla(extended)['audio_variant'], family)
             self.assertEqual(extend(extend_sla(base))['oss_profile'], PROFILE)
             with self.assertRaisesRegex(ValueError, 'already selected'):
@@ -43,7 +50,15 @@ class OssPolicyTests(unittest.TestCase):
         board = {k: v['modules'] for k, v in policy['board_requires'].items()}
         modules = {n: {'path': f'/out/drivers/power/supply/mca-oss/path/{n}.ko'} for n in MCA}
         modules['sc8581'] = {'path': '/out/' + PUMP_PATH}
+        dependencies = {'mi_cam': 'sched_walt', 'lpass_cdc_dlkm': 'typec_analog_acc_dlkm',
+                        'typec_analog_acc_dlkm': 'ucsi_qti_glink', 'hardwareinfo': 'minidump'}
+        modules.update({name: {'depends': [provider]} for name, provider in dependencies.items()})
         check_oss_plan(policy, modules, owners, board)
+        for name, provider in dependencies.items():
+            with self.assertRaisesRegex(ValueError, f'ELF dependency on {provider}'):
+                check_oss_plan(policy, dict(modules, **{name: {'depends': []}}), owners, board)
+        with self.assertRaisesRegex(ValueError, 'vendor_dlkm ownership'):
+            check_oss_plan(policy, modules, dict(owners, typec_analog_acc_dlkm='vendor_boot'), board)
         with self.assertRaisesRegex(ValueError, 'vendor_boot ownership'):
             check_oss_plan(policy, modules, dict(owners, zram='system_dlkm'), board)
         with self.assertRaisesRegex(ValueError, 'full MCA'):

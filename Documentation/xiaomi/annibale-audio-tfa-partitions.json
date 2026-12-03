@@ -731,6 +731,12 @@
       "reason": "OS4 normal vendor_dlkm reference placement; validated against selected source dependencies, not stock-provider mixing."
     },
     {
+      "name": "typec_analog_acc_dlkm",
+      "source": "source-build",
+      "partition": "vendor_dlkm",
+      "reason": "LPASS imports typec_analog_acc_init. Both HyperOS and AOSP normal vendor_dlkm load lists include its provider."
+    },
+    {
       "name": "ucsi_qti_glink",
       "source": "source-build",
       "partition": "vendor_dlkm",

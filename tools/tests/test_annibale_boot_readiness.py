@@ -120,6 +120,10 @@ class ReadOnlyCapture(unittest.TestCase):
                 value = 'goodix_core 123 0 - Live 0xffffff00112233'
             elif command == ['cat', '/sys/class/input/input*/name']:
                 value = 'goodix_ts\nAlice personal keyboard'
+            elif command == ['ls', '-ldnZ', '/dev/mi_cam_sched']:
+                value = 'crw-rw-rw- 1 0 0 u:object_r:micam_sched_device:s0 240, 0 /dev/mi_cam_sched'
+            elif command == ['ls', '-ldnZ', '/dev/camlog']:
+                return {'status': 'error', 'stdout': '', 'stderr': 'Permission denied'}
             return {'status': 'ok', 'stdout': value, 'stderr': 'SERIAL_TEST'}
         with patch.object(capture, 'execute', fake):
             report = capture.capture('adb', 'SERIAL_TEST')
@@ -130,8 +134,17 @@ class ReadOnlyCapture(unittest.TestCase):
         self.assertNotIn('ffffff00112233', encoded)
         self.assertEqual(report['loaded_module_names'], ['goodix_core'])
         self.assertEqual(report['touch_input_names'], ['goodix_ts'])
+        self.assertIn('micam_sched_device:s0', report['queries']['mi_cam_sched_node']['stdout'])
+        self.assertEqual(report['queries']['camlog_node']['status'], 'error')
+        self.assertFalse(report['assessment']['flash_ready'])
+        for module in ('mi_cam', 'cameralog', 'cameramsger'):
+            self.assertIn(['adb', '-s', 'SERIAL_TEST', 'shell', 'sha256sum',
+                           '/vendor/lib/modules/' + module + '.ko'], calls)
         self.assertTrue(all(c[3] == 'shell' and c[4] in
-                            {'getprop', 'uname', 'getenforce', 'cat'} for c in calls))
+                            {'getprop', 'uname', 'getenforce', 'cat', 'sha256sum', 'ls'} for c in calls))
+        self.assertEqual({tuple(c[4:]) for c in calls if c[4] == 'ls'},
+                         {('ls', '-ldnZ', path) for path in
+                          ('/dev/mi_cam_sched', '/dev/camlog', '/dev/cam_msger', '/dev/cam_intentaware_fsys')})
 
 
 if __name__ == '__main__':

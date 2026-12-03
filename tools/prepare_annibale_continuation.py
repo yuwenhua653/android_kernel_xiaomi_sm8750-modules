@@ -13,7 +13,7 @@ import shutil
 import subprocess
 
 from annibale_ramdisk import require
-from prepare_annibale_rom_handoff import convert as handoff
+from prepare_annibale_rom_handoff import CAMERA_NODES, HANDOFF_INPUTS, convert as handoff
 from prepare_annibale_native_network import prepare as network
 from prepare_annibale_os4_authsecret import convert as authsecret
 from prepare_annibale_os4_media import convert as media
@@ -37,8 +37,8 @@ def prepare(reference, output):
     require(git('rev-parse', 'HEAD') == REFERENCE, 'reference commit differs')
     require(not git('status', '--porcelain'), 'reference is dirty')
     shutil.copytree(reference, output, ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc'))
-    names = ('BoardConfig.mk', 'device.mk', 'proprietary-files.txt', 'rootdir/Android.bp')
-    files, _ = handoff({name: (output/name).read_text() for name in names})
+    # This standalone tree retains the reference camera HAL and both device modes.
+    files, _ = handoff({name: (output/name).read_text() for name in HANDOFF_INPUTS}, CAMERA_NODES)
     for name, text in files.items():
         (output/name).write_text(text)
     # convert() rewrites existing owners only; the CLI patch also adds this file.

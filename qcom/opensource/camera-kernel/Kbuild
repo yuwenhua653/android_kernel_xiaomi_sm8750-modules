@@ -325,3 +325,14 @@ camera-y += drivers/camera_main.o
 
 obj-m += camera.o
 BOARD_VENDOR_KERNEL_MODULES += $(KERNEL_MODULES_OUT)/camera.ko
+
+ifeq ($(CONFIG_ARCH_SUN),y)
+obj-$(CONFIG_XIAOMI_ANNIBALE_CAMERA_MODULES) += drivers/cam_log/cameralog.o
+obj-$(CONFIG_XIAOMI_ANNIBALE_CAMERA_MODULES) += drivers/cam_msger/cameramsger.o
+drivers/cam_msger/cameramsger-y := $(addprefix drivers/cam_msger/, \
+    cam_msger.o cam_sched.o cam_pid.o cam_binder.o cam_mm.o cam_msger_common.o cam_fs.o)
+ifeq ($(CONFIG_MI_CAM_WALT),y)
+obj-$(CONFIG_XIAOMI_ANNIBALE_CAMERA_MODULES) += drivers/mi_cam/mi_cam.o
+CFLAGS_drivers/mi_cam/mi_cam.o += -I$(src)/drivers
+endif
+endif

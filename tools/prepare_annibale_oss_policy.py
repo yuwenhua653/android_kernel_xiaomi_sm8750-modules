@@ -28,8 +28,8 @@ EARLY_BOARD = {
 # OS4.0.6 normal first-stage closure: annibale-r42-validation.json. The paired
 # AOSP module list below also places every one of these in vendor_boot.
 EARLY = (
-    'boottime', 'hwid', 'kshrink_slabd', 'lz4asm', 'mi_rmap_efficiency',
-    'mi_ubt', 'miev', 'ntsync', 'printk_enhance', 'zram', 'zsmalloc',
+    'bootinfo', 'boottime', 'hwid', 'kshrink_slabd', 'lz4asm', 'mi_rmap_efficiency',
+    'mi_ubt', 'miev', 'ntsync', 'printk_enhance', 'sched_penalty', 'zram', 'zsmalloc',
 ) + tuple(EARLY_BOARD)
 # Same-name full MCA outputs present in the reference vendor normal load list.
 # Hardware-specific alternatives with different names need a separate review.
@@ -47,11 +47,11 @@ MCA = (
     'mca_qcom_subpmic_proxy', 'mca_qcom_sysfs', 'mca_quick_wireless',
     'mca_smart_charge', 'mca_soc_limit', 'mca_strategy_buckchg', 'mca_strategy_class',
     'mca_strategy_fg_class', 'mca_strategy_fg_comp', 'mca_strategy_quickchg',
-    'mca_sysfs', 'mca_vbat_ovp_monitor', 'mca_wireless_revchg', 'mca_workqueue',
+    'mca_sysfs', 'mca_ut_test', 'mca_vbat_ovp_monitor', 'mca_wireless_revchg', 'mca_workqueue',
     'qcom_adsp_pd_protocol',
 )
 PUMP_PATH = 'drivers/power/supply/mca-oss/mca_hardware_ic/charge_pump_ic/sc8581/sc8581.ko'
-LATE = ('mi_fp', 'sc8581') + MCA
+LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'sc8581') + MCA
 BOARD_COMPATIBLES = {'sc8581': 'sc8585_master', 'bcl_pmic5': 'qcom,pm8550-bcl-v5',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
@@ -84,7 +84,7 @@ def extend(policy):
         raise ValueError('OSS module already selected or owned')
     result = copy.deepcopy(policy)
     result['oss_profile'] = PROFILE
-    result['scope'] += '; source-only early services, fingerprint and full-MCA subset; runtime unverified'
+    result['scope'] += '; source-built early services, fingerprint, camera, audio and full MCA subset; runtime unverified'
     result['reference']['oss_placement'] = {
         'repository': 'xiaomi-annibale/android_device_xiaomi_annibale-kernel',
         'commit': 'df318c6b1c81e17d4fdc0fc9333c00c4d90e928a',
@@ -94,7 +94,7 @@ def extend(policy):
                              'vendor_dlkm': {'entries': 546, 'unique_modules': 384}},
         'hyperos_normal_load_lists': {p: {'entries': count, 'unique_modules': unique, 'sha256': digest}
                                      for p, (count, unique, digest) in STOCK_LISTS.items()},
-        'comparison': ('All 20 added vendor_boot and 51 same-name vendor_dlkm modules occur '
+        'comparison': ('The added same-name vendor_boot and vendor_dlkm roots occur '
                        'in the corresponding normal modules.load in both references, after '
                        'removing the .ko suffix and normalizing hyphens to underscores.'),
         'charge_pump': {'reference_module': 'sc8581_sy6541', 'source_module': 'sc8581',
@@ -131,6 +131,12 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
             raise ValueError(f'{name}: expected module from the full MCA source build')
     if not Path(modules['sc8581']['path']).as_posix().endswith('/' + PUMP_PATH):
         raise ValueError('sc8581: expected the full MCA charge-pump source module')
+    for consumer, provider in (('mi_cam', 'sched_walt'), ('lpass_cdc_dlkm', 'typec_analog_acc_dlkm'),
+                               ('typec_analog_acc_dlkm', 'ucsi_qti_glink'), ('hardwareinfo', 'minidump')):
+        if provider not in modules.get(consumer, {}).get('depends', ()):
+            raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
+    if owners.get('typec_analog_acc_dlkm') != 'vendor_dlkm':
+        raise ValueError('typec_analog_acc_dlkm: OSS profile requires vendor_dlkm ownership')
     for consumer, (supplier, _) in SUPPLIERS.items():
         if supplier not in board.get(consumer, ()):
             raise ValueError(f'{consumer}: missing OSS board supplier {supplier}')

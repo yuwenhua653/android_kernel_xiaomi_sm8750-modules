@@ -3,17 +3,28 @@ import sys
 from pathlib import Path
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from prepare_annibale_rom_handoff import convert, HANDOFF_PATH
+from prepare_annibale_rom_handoff import convert, HANDOFF_PATH, UEVENTD
 
 
 def reference():
     return {'BoardConfig.mk': 'androidboot.load_modules_parallel=true\n# Kernel prebuilt\nPREBUILT_PATH := old\n# Kernel modules\nOLD_MODULES := old\n# Partitions\nBOARD_INIT_BOOT_IMAGE_PARTITION_SIZE := 8388608\ninclude device/qcom/sepolicy_vndr/SEPolicy.mk\n',
             'device.mk': 'PRODUCT_PACKAGES += existing_service\nPRODUCT_COPY_FILES += $(LOCAL_PATH)/rootdir/etc/fstab.qcom:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/fstab.qcom\n',
             'proprietary-files.txt': 'vendor/bin/system_dlkm_modprobe.sh\nvendor/bin/vendor_modprobe.sh\nvendor/etc/init/hw/init.qti.kernel.rc\nvendor/etc/init/hw/init.qti.kernel.target.rc\n',
+            UEVENTD: '/dev/video* 0660 system camera\n',
             'rootdir/Android.bp': 'prebuilt_etc { name: "fstab.qcom", src: "etc/fstab.qcom", vendor: true, }\n'}
 
 
 class HandoffConversionTests(unittest.TestCase):
+    def test_camera_dac_is_applied_at_device_creation(self):
+        for selection, paths in (((), ()), (('cameramsger',), ()), (('mi_cam',), ('/dev/mi_cam_sched',)),
+                                 (('cameralog', 'mi_cam'), ('/dev/mi_cam_sched', '/dev/camlog'))):
+            with self.subTest(selection=selection):
+                files, patch = convert(reference(), selection)
+                rules = files[UEVENTD].splitlines()
+                self.assertEqual([line for line in rules if line and not line.startswith('/dev/video')],
+                                 [path + ' 0666 root root' for path in paths])
+                self.assertEqual('--- a/' + UEVENTD in patch, bool(paths))
+
     def test_replaces_both_kernel_and_module_owners(self):
         files, patch = convert(reference())
         self.assertNotIn('OLD_MODULES', files['BoardConfig.mk'])

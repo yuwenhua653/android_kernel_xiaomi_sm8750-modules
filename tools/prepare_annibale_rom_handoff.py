@@ -20,9 +20,12 @@ from audit_annibale_vendor_blobs import deduplicate_entries
 REFERENCE_COMMIT = '1ed1eccfa3f68e1ec440b7f5e87ac97dc89475fe'
 HANDOFF_PATH = 'device/xiaomi/annibale-oss-kernel'
 LOADER_RUNTIME_PACKAGES = ('sh_vendor', 'toolbox_vendor', 'toybox_vendor')
+CAMERA_NODES = {'mi_cam': '/dev/mi_cam_sched', 'cameralog': '/dev/camlog'}
+UEVENTD = 'rootdir/etc/ueventd.qcom.rc'
+HANDOFF_INPUTS = ('BoardConfig.mk', 'device.mk', 'proprietary-files.txt', 'rootdir/Android.bp', UEVENTD)
 
 
-def convert(files):
+def convert(files, modules=()):
     """Only convert reviewed owners; reject unexpected text rather than fuzzy edits."""
     before = dict(files)
     board = files['BoardConfig.mk']
@@ -53,6 +56,12 @@ def convert(files):
     # Validate loader ownership above before deduplication so its guard survives.
     proprietary, _ = deduplicate_entries(proprietary)
     files['proprietary-files.txt'] = proprietary
+    # post-fs-data chmod can run before ueventd handles the late module's ADD.
+    # The pinned ROM uses 0666 for these nodes; its default device owner is root:root.
+    # Apply the same DAC at creation and retain each existing SELinux label.
+    camera_rules = [node + ' 0666 root root' for name, node in CAMERA_NODES.items() if name in modules]
+    if camera_rules:
+        files[UEVENTD] = files[UEVENTD].rstrip('\n') + '\n\n' + '\n'.join(camera_rules) + '\n'
     # Keep the existing recovery fstab untouched; this is normal-boot work.
     patch = ''.join(''.join(difflib.unified_diff(before[p].splitlines(True), files[p].splitlines(True),
                     fromfile='a/' + p, tofile='b/' + p)) for p in sorted(files) if files[p] != before[p])
@@ -79,8 +88,8 @@ def main():
     head = subprocess.check_output(['git', '-C', str(reference), 'rev-parse', 'HEAD'], text=True).strip()
     require(head == REFERENCE_COMMIT, 'unreviewed ROM reference commit')
     require(not subprocess.check_output(['git', '-C', str(reference), 'status', '--porcelain']), 'reference tree must be clean')
-    files = {p: (reference / p).read_text() for p in ('BoardConfig.mk', 'device.mk', 'proprietary-files.txt', 'rootdir/Android.bp')}
-    converted, patch = convert(files)
+    files = {p: (reference / p).read_text() for p in HANDOFF_INPUTS}
+    converted, patch = convert(files, {entry['name'] for entry in result['modules']})
     fstab = (repo / 'configs/annibale/native/fstab.qcom').read_text()
     patch += ''.join(difflib.unified_diff([], fstab.splitlines(True),
                      fromfile='/dev/null', tofile='b/rootdir/etc/fstab.annibale-oss'))

@@ -29,7 +29,10 @@ jobs:
           python3 -m unittest discover -s tools/tests -p test_annibale_oss_policy.py -v
           python3 -B -m unittest discover -s tools/tests -p test_annibale_touch_runtime.py -v
           python3 -B -m unittest discover -s tools/tests -p test_annibale_ipclite.py -v
-          python3 -B -m unittest discover -s tools/tests -p test_build_annibale_modules.py -k IpcliteBuildTests -v
+          python3 -B -m unittest discover -s tools/tests -p test_build_annibale_modules.py -v
+          python3 -B -m unittest -v tools/tests/test_annibale_micam.py \
+            tools/tests/test_annibale_cameralog.py tools/tests/test_annibale_cameramsger.py \
+            tools/tests/test_annibale_typec_audio.py
           python3 -m unittest discover -s tools/tests -p test_annibale_rmnet_lifecycle.py -v
           python3 -m unittest discover -s tools/tests -p test_annibale_ci_toolchain.py -v
           python3 -m unittest discover -s tools/tests -p test_verify_annibale_modules.py -v

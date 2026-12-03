@@ -16,6 +16,9 @@
 #include <linux/pm_runtime.h>
 #include <soc/swr-common.h>
 #include <dsp/digital-cdc-rsc-mgr.h>
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+#include "../typec_analog_acc.h"
+#endif
 #include "lpass-cdc.h"
 #include "internal.h"
 #include "lpass-cdc-clk-rsc.h"
@@ -1198,10 +1201,18 @@ static int lpass_cdc_soc_codec_probe(struct snd_soc_component *component)
 				dev_err(component->dev,
 					"%s: init for macro %d failed\n",
 					__func__, macro_idx);
-				goto err;
+				goto unwind_macros;
 			}
 		}
 	}
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+	if (of_property_read_bool(component->card->dev->of_node,
+				  "qcom,unsupported-typec-analog-acc")) {
+		ret = typec_analog_acc_init(component);
+		if (ret)
+			goto unwind_macros;
+	}
+#endif
 	priv->component = component;
 
 	ret = snd_event_client_register(priv->dev, &lpass_cdc_ssr_ops, priv);
@@ -1211,12 +1222,21 @@ static int lpass_cdc_soc_codec_probe(struct snd_soc_component *component)
 		dev_err(component->dev,
 			"%s: Registration with SND event FWK failed ret = %d\n",
 			__func__, ret);
-		goto err;
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+		typec_analog_acc_exit(component);
+#endif
+		priv->component = NULL;
+		goto unwind_macros;
 	}
 
 	dev_dbg(component->dev, "%s: lpass_cdc soc codec probe success\n",
 		__func__);
-err:
+	return 0;
+
+unwind_macros:
+	while (--macro_idx >= START_MACRO)
+		if (priv->macro_params[macro_idx].init && priv->macro_params[macro_idx].exit)
+			priv->macro_params[macro_idx].exit(component);
 	return ret;
 }
 
@@ -1225,13 +1245,16 @@ static void lpass_cdc_soc_codec_remove(struct snd_soc_component *component)
 	struct lpass_cdc_priv *priv = dev_get_drvdata(component->dev);
 	int macro_idx;
 
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+	typec_analog_acc_exit(component);
+#endif
 	snd_event_client_deregister(priv->dev);
 	/* call exit for supported macros */
 	for (macro_idx = START_MACRO; macro_idx < MAX_MACRO; macro_idx++)
 		if (priv->macro_params[macro_idx].exit)
 			priv->macro_params[macro_idx].exit(component);
 
-	return;
+	priv->component = NULL;
 }
 
 static const struct snd_soc_component_driver lpass_cdc = {

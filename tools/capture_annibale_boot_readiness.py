@@ -101,11 +101,15 @@ def capture(adb, serial):
         ('device_tree_compatible', ('cat', '/sys/firmware/devicetree/base/compatible')),
         ('panel_name', ('cat', '/sys/class/drm/card0-DSI-1/panel_name')),
         ('panel_id', ('cat', '/sys/class/drm/card0-DSI-1/panel_id')),
+        # Read metadata only. Opening a camera device can alter driver state.
+        ('mi_cam_sched_node', ('ls', '-ldnZ', '/dev/mi_cam_sched')),
+        ('camlog_node', ('ls', '-ldnZ', '/dev/camlog')),
+        ('cam_msger_node', ('ls', '-ldnZ', '/dev/cam_msger')),
+        ('cam_intentaware_fsys_node', ('ls', '-ldnZ', '/dev/cam_intentaware_fsys')),
     ):
         report['queries'][name] = shell(*command)
-    # The disk hashes identify the staged network modules; presence and hashes
-    # alone do not prove successful probe or packet processing.
-    for module in ('rmnet_offload', 'rmnet_core', 'rmnet_shs'):
+    # Compare the installed files with the stage independently of /proc/modules.
+    for module in ('rmnet_offload', 'rmnet_core', 'rmnet_shs', 'mi_cam', 'cameralog', 'cameramsger'):
         report['queries'][module + '_file_sha256'] = shell(
             'sha256sum', '/vendor/lib/modules/' + module + '.ko')
     mounts = shell('cat', '/proc/mounts')

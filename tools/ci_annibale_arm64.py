@@ -33,11 +33,13 @@ def transfer(command, **kwargs):
 
 def verify_oss_profile(kernel_out, report):
     modules = report["modules"]
-    for name in ("miev", "ntsync", "mi_rmap_efficiency", "kshrink_slabd", "leds_aw21024"):
+    for name in ("miev", "ntsync", "mi_rmap_efficiency", "kshrink_slabd", "leds_aw21024",
+                 "bootinfo", "hardwareinfo", "cs_dsp", "mem_offline"):
         if name not in modules:
             raise ValueError("missing OSS kernel module: " + name)
     mca_root = kernel_out / "drivers/power/supply/mca-oss"
-    for name in ("mca_sysfs", "mca_log", "mca_platform_fg_ic_ops", "bq27z561", "sc8581"):
+    for name in ("mca_sysfs", "mca_log", "mca_platform_fg_ic_ops", "bq27z561", "sc8581",
+                 "nuvolta_1652", "sc96281_comp", "mca_ut_test"):
         if name not in modules or not Path(modules[name]["path"]).is_relative_to(mca_root):
             raise ValueError("missing module from the full MCA source: " + name)
 

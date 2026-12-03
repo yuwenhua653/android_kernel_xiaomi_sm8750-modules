@@ -15,7 +15,8 @@ import re
 import shutil
 import subprocess
 import tempfile
-from verify_annibale_modules import verify
+from audit_annibale_stock import exports
+from verify_annibale_modules import module_info, sections, verify
 
 
 GROUPS = (
@@ -123,6 +124,7 @@ def build_options(kernel, stage, profile='media'):
     if profile == 'audio':
         options += ['CONFIG_XIAOMI_ANNIBALE_AUDIO=y',
                     'CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES=m',
+                    'CONFIG_XIAOMI_ANNIBALE_CAMERA_MODULES=m',
                     'CONFIG_XIAOMI_ANNIBALE_IPCLITE_TEST=m']
     return options
 
@@ -132,6 +134,107 @@ def verify_synx_ipclite_test(stage, modules):
     expected = stage / 'qcom/opensource/synx-kernel/msm/synx/test/ipclite_test.ko'
     if module.get('path') != str(expected) or 'ipclite' not in module.get('depends', []):
         raise ValueError('missing verified SYNX ipclite_test.ko linked against ipclite')
+
+
+def verify_board_interfaces(stage, modules, walt_camera):
+    camera = 'camera-kernel/drivers/'
+    audio = 'audio-kernel/asoc/codecs/'
+    expected = {'cameralog': camera + 'cam_log/cameralog.ko',
+                'typec_analog_acc_dlkm': audio + 'typec_analog_acc_dlkm.ko',
+                'lpass_cdc_dlkm': audio + 'lpass-cdc/lpass_cdc_dlkm.ko'}
+    # Versioned imports and real __kcrctab exports from the OS4.0.6 normal modules.
+    interfaces = [
+        ('cameralog', 'camlog_send_message', 0x0b8a021c, None),
+        ('typec_analog_acc_dlkm', 'typec_analog_acc_init', 0x7c1d7f8e, 'lpass_cdc_dlkm'),
+        ('ucsi_qti_glink', 'register_ucsi_glink_notifier', 0x0d7eb52b, 'typec_analog_acc_dlkm'),
+    ]
+    # The rebuilt driver also drains UCSI at teardown. UCSI's unregister CRC is
+    # present in the stock provider. The LPASS exit interface is new to the pair.
+    interfaces += [
+        ('ucsi_qti_glink', 'unregister_ucsi_glink_notifier', 0x44627504, 'typec_analog_acc_dlkm'),
+        ('typec_analog_acc_dlkm', 'typec_analog_acc_exit', 0x45ae14a5, 'lpass_cdc_dlkm'),
+    ]
+    if walt_camera:
+        expected['mi_cam'] = camera + 'mi_cam/mi_cam.ko'
+        interfaces += [
+            ('mi_cam', 'micam_amu_data', 0x4e9fca51, None),
+            ('sched_walt', 'register_micam_cpu_cycles_calibration_hook', 0x7933f52a, 'mi_cam'),
+            ('sched_walt', 'unregister_micam_cpu_cycles_calibration_hook', 0xc3bd8897, 'mi_cam'),
+        ]
+    for name, relative in expected.items():
+        if modules.get(name, {}).get('path') != str(stage / 'qcom/opensource' / relative):
+            raise ValueError(f'{name}: missing verified source build at {relative}')
+    export_maps, import_maps = {}, {}
+    for provider, symbol, crc, consumer in interfaces:
+        if provider not in modules:
+            raise ValueError(f'{symbol}: missing module provider {provider}')
+        if provider not in export_maps:
+            export_maps[provider] = exports(Path(modules[provider]['path']))
+        values = [(provider, 'export', export_maps[provider].get(symbol))]
+        if consumer:
+            if provider not in modules[consumer]['depends']:
+                raise ValueError(f'{consumer}: missing ELF dependency on {provider}')
+            if consumer not in import_maps:
+                _, import_maps[consumer] = module_info(Path(modules[consumer]['path']))
+            values.append((consumer, 'import', import_maps[consumer].get(symbol)))
+        for name, kind, actual in values:
+            if actual != crc:
+                found = f'{actual:#010x}' if actual is not None else 'missing'
+                raise ValueError(f'{name}: {kind} {symbol} CRC {found}, expected {crc:#010x}')
+
+
+def verify_camera_messenger(stage, modules):
+    path = stage / 'qcom/opensource/camera-kernel/drivers/cam_msger/cameramsger.ko'
+    if modules.get('cameramsger', {}).get('path') != str(path):
+        raise ValueError('missing verified Annibale cameramsger.ko')
+    # These hooks drive both scheduler placement and Binder/F2FS file-open tracking.
+    expected = {'android_rvh_is_cpu_allowed': 0x31048a99,
+                'android_rvh_can_migrate_task': 0x47b7bc68,
+                'android_rvh_select_task_rq_fair': 0x5fa4e6b5,
+                'android_rvh_sched_newidle_balance': 0xb13f8066,
+                'android_vh_binder_proc_transaction': 0x0b01d419,
+                'android_vh_binder_transaction_received': 0x36ae4490,
+                'android_vh_f2fs_file_open': 0x1a3fc75f}
+    _, imports = module_info(path)
+    for hook, crc in expected.items():
+        if imports.get('__tracepoint_' + hook) != crc:
+            raise ValueError(f'cameramsger: missing or mismatched {hook}, expected {crc:#010x}')
+    strings = b'\0'.join(data for name, data in sections(path).items() if name.startswith('.rodata'))
+    for node in (b'cam_msger\0', b'cam_intentaware_fsys\0'):
+        if node not in strings:
+            raise ValueError(f'cameramsger: missing interface name {node!r}')
+
+
+def verify_bootinfo(kout, modules):
+    path = kout / 'drivers/misc/bootinfo.ko'
+    module = modules.get('bootinfo', {})
+    if module.get('path') != str(path) or module['depends']:
+        raise ValueError('missing independent Annibale bootinfo.ko')
+    info, _ = module_info(path)
+    if sorted(info.get('parmtype', [])) != ['pdreason:string', 'pureason:string']:
+        raise ValueError('bootinfo: expected PMIC pureason and pdreason string parameters')
+    strings = b'\0'.join(data for name, data in sections(path).items() if name.startswith('.rodata'))
+    for name in ('bootinfo', 'powerup_reason', 'poweroff_reason', 'powerup_reason_details',
+                 'poweroff_reason_details'):
+        if name.encode() + b'\0' not in strings:
+            raise ValueError(f'bootinfo: missing sysfs interface {name}')
+
+
+def verify_sched_penalty(kout, modules):
+    from plan_annibale_modules import softdeps
+
+    module = modules.get('sched_penalty', {})
+    path = kout / 'kernel/sched/walt/sched-penalty.ko'
+    if module.get('path') != str(path):
+        raise ValueError('missing verified Annibale sched-penalty.ko')
+    order = softdeps(module['softdep'])
+    if module['depends'] or order['pre'] or set(order['post']) != {'sched_walt', 'msm_performance'}:
+        raise ValueError('sched_penalty: expected post dependencies on sched_walt and msm_performance')
+    _, imports = module_info(path)
+    missing = {'__tracepoint_android_rvh_before_do_sched_yield', '__tracepoint_android_vh_exit_check',
+               'usleep_range_state', 'sched_clock'} - imports.keys()
+    if missing:
+        raise ValueError(f'sched_penalty: missing kernel interfaces {sorted(missing)}')
 
 
 def main():
@@ -300,6 +403,12 @@ def main():
             if args.profile == 'audio':
                 required_names |= {'tfa98xx_dlkm', 'sia91xx_dlkm', 'sia91xx_tuning_dlkm'}
                 verify_synx_ipclite_test(stage, report['modules'])
+                verify_board_interfaces(stage, report['modules'], 'CONFIG_MI_CAM_WALT=y' in config.splitlines())
+                verify_camera_messenger(stage, report['modules'])
+                if 'CONFIG_XIAOMI_PMIC_BOOTINFO=m' in config.splitlines():
+                    verify_bootinfo(kout, report['modules'])
+                if 'CONFIG_MI_SCHED_PENALTY=m' in config.splitlines():
+                    verify_sched_penalty(kout, report['modules'])
             if args.experimental_sla:
                 required_names.add('sla')
             missing = required_names - report['modules'].keys()

@@ -1369,6 +1369,12 @@
       "reason": "Explicit native-only promotion: source qcom_ice in vendor_boot imports tme_hwkm_master_broadcast_transportkey from tmecom_intf. The stock late placement cannot satisfy first-stage UFS; do not copy this move to HyperOS."
     },
     {
+      "name": "typec_analog_acc_dlkm",
+      "source": "source-build",
+      "partition": "vendor_dlkm",
+      "reason": "LPASS imports typec_analog_acc_init. Both HyperOS and AOSP normal vendor_dlkm load lists include its provider."
+    },
+    {
       "name": "ucsi_qti_glink",
       "source": "source-build",
       "partition": "vendor_dlkm",
