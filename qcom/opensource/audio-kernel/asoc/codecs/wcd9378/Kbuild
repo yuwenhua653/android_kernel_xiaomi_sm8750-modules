@@ -73,6 +73,9 @@ ifdef CONFIG_SND_SOC_WCD9378
 	WCD9378_OBJS += wcd9378.o
 	WCD9378_OBJS += wcd9378-regmap.o
 	WCD9378_OBJS += wcd9378-tables.o
+ifeq ($(CONFIG_XIAOMI_ANNIBALE_AUDIO),y)
+	WCD9378_OBJS += wcd9378-sdca.o
+endif
 	WCD9378_OBJS += wcd9378-mbhc.o
 endif
 

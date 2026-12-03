@@ -223,6 +223,27 @@ def verify_thermal_hal(kout, modules):
         raise ValueError(f'thermal: missing sysfs attributes {sorted(names - attributes)}')
 
 
+def verify_annibale_codecs(stage, modules):
+    root = stage / 'qcom/opensource/audio-kernel/asoc/codecs'
+    sdca = 'sdca_registers_dlkm'
+    targets = {sdca: (root / (sdca + '.ko'), ()),
+               'wcd9378_dlkm': (root / 'wcd9378/wcd9378_dlkm.ko', (sdca,))}
+    for family, deps in [('aw882xx', ('miev', 'machine_dlkm')), ('fs19xx', ('miev', 'machine_dlkm')),
+                         ('cs35l43', ('miev', 'cs_dsp')), ('tas25xx', ())]:
+        name = family + '_dlkm'
+        targets[name] = (root / family / (name + '.ko'), deps)
+    for name, (path, required) in targets.items():
+        module = modules.get(name, {})
+        if module.get('path') != str(path) or set(required) - set(module.get('depends', ())):
+            raise ValueError(f'{name}: expected source path {path} and providers {required}')
+    provided = exports(targets[sdca][0])
+    _, used = module_info(targets['wcd9378_dlkm'][0])
+    for symbol, crc in [('sdca_devices_debugfs_dentry_create', 0xa36f0feb),
+                        ('sdca_devices_debugfs_dentry_remove', 0x6d7d7cff)]:
+        if provided.get(symbol) != crc or used.get(symbol) != crc:
+            raise ValueError(f'wcd9378: SDCA provider or consumer disagrees with stock {symbol}')
+
+
 def verify_secure_nfc(stage, modules):
     path = stage / 'nxp/opensource/driver/nxp-nci.ko'
     nfc = modules.get('nxp_nci', {})
@@ -434,6 +455,7 @@ def main():
                 verify_board_interfaces(stage, report['modules'], 'CONFIG_MI_CAM_WALT=y' in config.splitlines())
                 verify_camera_messenger(stage, report['modules'])
                 verify_secure_nfc(stage, report['modules'])
+                verify_annibale_codecs(stage, report['modules'])
                 if 'CONFIG_MI_THERMAL_INTERFACE=m' in config.splitlines():
                     verify_thermal_hal(kout, report['modules'])
                 if 'CONFIG_XIAOMI_PMIC_BOOTINFO=m' in config.splitlines():

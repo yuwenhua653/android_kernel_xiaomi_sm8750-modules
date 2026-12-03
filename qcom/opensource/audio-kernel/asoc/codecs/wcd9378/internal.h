@@ -225,4 +225,13 @@ extern int wcd9378_mbhc_micb_adjust_voltage(struct snd_soc_component *component,
 extern int wcd9378_get_micb_vout_ctl_val(u32 micb_mv);
 extern int wcd9378_micbias_control(struct snd_soc_component *component,
 				int micb_num, int req, bool is_dapm);
+
+#if IS_ENABLED(CONFIG_SND_SOC_SDCA_REGISTERS)
+void wcd9378_sdca_add(struct snd_soc_component *component);
+void wcd9378_sdca_remove(struct snd_soc_component *component);
+#else
+static inline void wcd9378_sdca_add(struct snd_soc_component *component) {}
+static inline void wcd9378_sdca_remove(struct snd_soc_component *component) {}
+#endif
+
 #endif /* _WCD9378_INTERNAL_H */

@@ -51,7 +51,8 @@ MCA = (
     'qcom_adsp_pd_protocol',
 )
 PUMP_PATH = 'drivers/power/supply/mca-oss/mca_hardware_ic/charge_pump_ic/sc8581/sc8581.ko'
-LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface', 'sc8581') + MCA
+LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
+        'sc8581', 'sdca_registers_dlkm') + MCA
 BOARD_COMPATIBLES = {'sc8581': 'sc8585_master', 'bcl_pmic5': 'qcom,pm8550-bcl-v5',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
@@ -135,11 +136,14 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
                                ('typec_analog_acc_dlkm', 'ucsi_qti_glink'), ('hardwareinfo', 'minidump'),
                                ('mi_thermal_interface', 'panel_event_notifier'),
                                ('mi_thermal_interface', 'mca_event'), ('mi_thermal_interface', 'mca_smart_charge'),
-                               ('nxp_nci', 'smcinvoke_dlkm')):
+                               ('nxp_nci', 'smcinvoke_dlkm'), ('wcd9378_dlkm', 'sdca_registers_dlkm')):
         if provider not in modules.get(consumer, {}).get('depends', ()):
             raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
     if owners.get('typec_analog_acc_dlkm') != 'vendor_dlkm':
         raise ValueError('typec_analog_acc_dlkm: OSS profile requires vendor_dlkm ownership')
+    alternatives = {'aw882xx_dlkm', 'fs19xx_dlkm', 'cs35l43_dlkm', 'tas25xx_dlkm'}
+    if alternatives.intersection(owners):
+        raise ValueError('unexpected alternative amplifier in the TFA/SIA hardware profile')
     for consumer, (supplier, _) in SUPPLIERS.items():
         if supplier not in board.get(consumer, ()):
             raise ValueError(f'{consumer}: missing OSS board supplier {supplier}')

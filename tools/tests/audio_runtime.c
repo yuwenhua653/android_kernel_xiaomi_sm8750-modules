@@ -46,7 +46,9 @@ static void of_node_put(struct device_node *n) { assert(n->refs>0); n->refs--; }
 static int of_device_is_available(struct device_node *n) { return n->available; }
 static int of_property_read_bool(struct device_node *n,const char *s) { return n->marker; }
 static int of_device_is_compatible(struct device_node *n,const char *s) {
- return (n->family==1 && !strcmp(s,"tfa,tfa98xx")) || (n->family==2 && !strcmp(s,"si,sia91xx-i2c")) || (n->family==3 && !strcmp(s,"qcom,msm-cdc-pinctrl"));
+ return (n->family==1 && !strcmp(s,"tfa,tfa98xx")) || (n->family==2 && !strcmp(s,"si,sia91xx-i2c")) ||
+        (n->family==4 && !strcmp(s,"awinic,aw882xx_smartpa")) ||
+        (n->family==5 && !strcmp(s,"foursemi,fs16xx")) || (n->family==3 && !strcmp(s,"qcom,msm-cdc-pinctrl"));
 }
 static int dev_err_probe(struct device *d,int ret,const char *s,...) { return ret; }
 static int devm_add_action_or_reset(struct device *d,void (*fn)(void *),void *p) {
@@ -99,6 +101,8 @@ int main(void) {
  setup();active_error=-EIO;assert(annibale_prepare_dmic(&dev)==-EIO);cleanup();assert(sleep_calls==1);
  setup();fail_action=1;assert(annibale_prepare_dmic(&dev)==-ENOMEM);cleanup();assert(sleep_calls==1);
  setup();expect_family("tfa98xx\n");
+ setup();providers[0].family=providers[1].family=4;expect_family("aw882xx\n");
+ setup();providers[0].family=providers[1].family=5;expect_family("fs19xx\n");
  setup();providers[0].family=providers[1].family=2;expect_family("sia91xx\n");
  setup();providers[1].family=2;assert(annibale_publish_smartpa(&card)==-EINVAL);cleanup();
  setup();codecs[1].of_node=codecs[0].of_node;assert(annibale_publish_smartpa(&card)==-EINVAL);cleanup();

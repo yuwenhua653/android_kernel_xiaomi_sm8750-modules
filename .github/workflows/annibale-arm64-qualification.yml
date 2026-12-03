@@ -27,6 +27,7 @@ jobs:
           done
           python3 -m unittest discover -s tools/tests -p test_stage_annibale_android.py -v
           python3 -m unittest discover -s tools/tests -p test_annibale_oss_policy.py -v
+          python3 -B -m unittest discover -s tools/tests -p test_annibale_audio.py -v
           python3 -B -m unittest discover -s tools/tests -p test_annibale_touch_runtime.py -v
           python3 -B -m unittest discover -s tools/tests -p test_annibale_ipclite.py -v
           python3 -B -m unittest discover -s tools/tests -p test_build_annibale_modules.py -v

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(AUDIO_ROOT)/include -I$(AUDIO_ROOT)/include/uapi/audio
+ccflags-y += -DCONFIG_TARGET_PRODUCT_ANNIBALE=1
+obj-$(CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES) += cs35l43_dlkm.o
+cs35l43_dlkm-y := cs35l43.o \
+	cs35l43-i2c.o \
+	cs35l43-tables.o \
+	wm_adsp.o

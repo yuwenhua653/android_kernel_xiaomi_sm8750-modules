@@ -331,3 +331,6 @@ lpass_bt_swr_dlkm-y := $(LPASS_BT_SWR_OBJS)
 
 obj-$(CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES) += typec_analog_acc_dlkm.o
 typec_analog_acc_dlkm-y := typec_analog_acc.o
+
+obj-$(CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES) += sdca_registers_dlkm.o
+sdca_registers_dlkm-y := sdca-registers-api.o

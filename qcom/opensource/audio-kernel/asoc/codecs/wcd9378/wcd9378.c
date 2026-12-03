@@ -4198,6 +4198,8 @@ static int wcd9378_soc_codec_probe(struct snd_soc_component *component)
 		}
 	}
 
+	wcd9378_sdca_add(component);
+
 exit:
 	return ret;
 }
@@ -4211,6 +4213,7 @@ static void wcd9378_soc_codec_remove(struct snd_soc_component *component)
 			__func__);
 		return;
 	}
+	wcd9378_sdca_remove(component);
 	if (wcd9378->register_notifier)
 		wcd9378->register_notifier(wcd9378->handle,
 						&wcd9378->nblock,

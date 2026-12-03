@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(AUDIO_ROOT)/include -I$(AUDIO_ROOT)/include/uapi/audio
+ccflags-y += -DCONFIG_TARGET_PRODUCT_ANNIBALE=1
+obj-$(CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES) += fs19xx_dlkm.o
+fs19xx_dlkm-y := fsm_core.o \
+	fs1958.o \
+	fsm_i2c.o \
+	fsm_firmware.o \
+	fsm_class.o \
+	fsm_misc.o \
+	fsm_q6afe.o \
+	fsm_mtk_ipi.o \
+	fsm_codec.o

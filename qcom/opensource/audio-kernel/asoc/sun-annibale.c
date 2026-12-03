@@ -6,6 +6,7 @@
 #include <sound/soc.h>
 #include "msm-audio-defs.h"
 #include "sun-annibale.h"
+#include "sun-annibale-family.h"
 
 static void annibale_put_codec_node(void *data)
 {
@@ -19,7 +20,7 @@ int annibale_bind_smartpa(struct snd_soc_card *card)
 	struct snd_soc_dai_link *rx = NULL, *tx = NULL;
 	struct of_phandle_args args;
 	const char *dai_name;
-	bool tfa = false;
+	const char *family = NULL, *current_family;
 	u32 tdm;
 	int i, count, ret;
 
@@ -59,15 +60,14 @@ int annibale_bind_smartpa(struct snd_soc_card *card)
 		ret = devm_add_action_or_reset(dev, annibale_put_codec_node, args.np);
 		if (ret)
 			return ret;
+		current_family = annibale_smartpa_family(args.np);
 		if (args.args_count || !of_device_is_available(args.np) ||
 		    !of_property_read_bool(args.np, "xiaomi,annibale-audio") ||
-		    (!of_device_is_compatible(args.np, "tfa,tfa98xx") &&
-		     !of_device_is_compatible(args.np, "si,sia91xx-i2c")))
+		    !current_family)
 			return -EINVAL;
 		if (i == 0)
-			tfa = of_device_is_compatible(args.np, "tfa,tfa98xx");
-		else if (args.np == codecs[0].of_node ||
-			 tfa != of_device_is_compatible(args.np, "tfa,tfa98xx"))
+			family = current_family;
+		else if (args.np == codecs[0].of_node || strcmp(family, current_family))
 			return dev_err_probe(dev, -EINVAL, "duplicate or mixed smartpa codecs\n");
 
 		/* Registered ASoC providers supply their real, possibly suffixed DAI names. */

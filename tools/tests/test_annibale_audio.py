@@ -28,7 +28,8 @@ class AudioBindingTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ('linux/device.h', 'linux/of.h', 'linux/slab.h', 'sound/soc.h'):
+            for name in ('linux/device.h', 'linux/of.h', 'linux/slab.h', 'linux/export.h',
+                         'sound/soc.h', 'asoc/annibale-smartpa.h'):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()

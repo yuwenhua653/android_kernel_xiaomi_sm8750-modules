@@ -8,6 +8,7 @@
 #include <sound/soc.h>
 #include "msm-audio-defs.h"
 #include "sun-annibale.h"
+#include "sun-annibale-family.h"
 
 struct annibale_smartpa {
 	struct kobject kobj;
@@ -49,7 +50,7 @@ int annibale_publish_smartpa(struct snd_soc_card *card)
 {
 	struct snd_soc_dai_link *link = NULL;
 	struct annibale_smartpa *pa;
-	const char *compatible, *family;
+	const char *family, *current_family;
 	int i, ret;
 
 	if (!of_find_property(card->dev->of_node, "xiaomi,smartpa-codecs", NULL))
@@ -65,15 +66,12 @@ int annibale_publish_smartpa(struct snd_soc_card *card)
 	    !link->codecs[0].of_node || !link->codecs[1].of_node ||
 	    link->codecs[0].of_node == link->codecs[1].of_node)
 		return -EINVAL;
-	if (of_device_is_compatible(link->codecs[0].of_node, "tfa,tfa98xx")) {
-		compatible = "tfa,tfa98xx";
-		family = "tfa98xx";
-	} else {
-		compatible = "si,sia91xx-i2c";
-		family = "sia91xx";
-	}
+	family = annibale_smartpa_family(link->codecs[0].of_node);
+	if (!family)
+		return -EINVAL;
 	for (i = 0; i < 2; i++) {
-		if (!of_device_is_compatible(link->codecs[i].of_node, compatible) ||
+		current_family = annibale_smartpa_family(link->codecs[i].of_node);
+		if (!current_family || strcmp(current_family, family) ||
 		    !of_device_is_available(link->codecs[i].of_node) ||
 		    !of_property_read_bool(link->codecs[i].of_node, "xiaomi,annibale-audio") ||
 		    !link->codecs[i].dai_name)

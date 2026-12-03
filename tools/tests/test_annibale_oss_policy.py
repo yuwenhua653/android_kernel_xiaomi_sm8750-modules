@@ -52,7 +52,7 @@ class OssPolicyTests(unittest.TestCase):
         modules['sc8581'] = {'path': '/out/' + PUMP_PATH}
         dependencies = {'mi_cam': ['sched_walt'], 'lpass_cdc_dlkm': ['typec_analog_acc_dlkm'],
                         'typec_analog_acc_dlkm': ['ucsi_qti_glink'], 'hardwareinfo': ['minidump'],
-                        'nxp_nci': ['smcinvoke_dlkm'],
+                        'nxp_nci': ['smcinvoke_dlkm'], 'wcd9378_dlkm': ['sdca_registers_dlkm'],
                         'mi_thermal_interface': ['panel_event_notifier', 'mca_event', 'mca_smart_charge']}
         modules.update({name: {'depends': providers} for name, providers in dependencies.items()})
         check_oss_plan(policy, modules, owners, board)
@@ -61,6 +61,9 @@ class OssPolicyTests(unittest.TestCase):
                 partial = {'depends': [dep for dep in providers if dep != provider]}
                 with self.assertRaisesRegex(ValueError, f'ELF dependency on {provider}'):
                     check_oss_plan(policy, dict(modules, **{name: partial}), owners, board)
+        for alternate in ('aw882xx_dlkm', 'cs35l43_dlkm', 'fs19xx_dlkm', 'tas25xx_dlkm'):
+            with self.assertRaisesRegex(ValueError, 'alternative amplifier'):
+                check_oss_plan(policy, modules, dict(owners, **{alternate: 'vendor_dlkm'}), board)
         with self.assertRaisesRegex(ValueError, 'vendor_dlkm ownership'):
             check_oss_plan(policy, modules, dict(owners, typec_analog_acc_dlkm='vendor_boot'), board)
         with self.assertRaisesRegex(ValueError, 'vendor_boot ownership'):

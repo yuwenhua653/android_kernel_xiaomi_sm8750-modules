@@ -7,6 +7,7 @@ obj-y := dsp/ ipc/ soc/ asoc/ asoc/codecs/ asoc/codecs/lpass-cdc/ asoc/codecs/bo
 
 # This is a qualification option; DT still must select exactly one family.
 ifeq ($(CONFIG_XIAOMI_ANNIBALE_AUDIO),y)
-subdir-ccflags-y += -DCONFIG_XIAOMI_ANNIBALE_AUDIO
+subdir-ccflags-y += -DCONFIG_XIAOMI_ANNIBALE_AUDIO -DCONFIG_SND_SOC_SDCA_REGISTERS_MODULE=1
 obj-y += asoc/codecs/tfa986x/ asoc/codecs/sia91xx/
+obj-y += asoc/codecs/cs35l43/ asoc/codecs/tas25xx/ asoc/codecs/aw882xx/ asoc/codecs/fs19xx/
 endif

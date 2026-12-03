@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(AUDIO_ROOT)/include -I$(AUDIO_ROOT)/include/uapi/audio
+ccflags-y += -DCONFIG_TARGET_PRODUCT_ANNIBALE=1
+obj-$(CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES) += tas25xx_dlkm.o
+tas25xx_dlkm-y := src/tas25xx-codec.o \
+	src/tas25xx-regmap.o \
+	src/tas25xx.o \
+	src/tas25xx-logic.o \
+	src/tas25xx-regbin-parser.o \
+	src/tas25xx-misc.o

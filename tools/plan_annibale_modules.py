@@ -141,6 +141,13 @@ def resolve(verification, policy, builtins):
         if not item.get('reason', '').strip():
             raise ValueError(f'{name}: ownership rationale missing')
         owners[name], reasons[name] = item['partition'], item['reason']
+    # Earlier normal policies own the codec before its debugfs provider was split out.
+    # Apply the stock vendor placement only when this linked WCD actually imports SDCA.
+    if ('sdca_registers_dlkm' not in owners and owners.get('wcd9378_dlkm') == 'vendor_dlkm'
+            and 'wcd9378_dlkm' in selected
+            and 'sdca_registers_dlkm' in modules['wcd9378_dlkm']['depends']):
+        owners['sdca_registers_dlkm'] = 'vendor_dlkm'
+        reasons['sdca_registers_dlkm'] = 'Linked WCD9378 provider in the normal vendor_dlkm load lists.'
     if selected != owners.keys():
         raise ValueError(f'ownership must match dependency closure; missing={sorted(selected - owners.keys())}, '
                          f'extra={sorted(owners.keys() - selected)}')

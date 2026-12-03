@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(AUDIO_ROOT)/include -I$(AUDIO_ROOT)/include/uapi/audio
+ccflags-y += -DCONFIG_TARGET_PRODUCT_ANNIBALE=1
+obj-$(CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES) += aw882xx_dlkm.o
+aw882xx_dlkm-y := aw882xx.o \
+	aw882xx_device.o \
+	aw882xx_calib.o \
+	aw882xx_monitor.o \
+	aw882xx_init.o \
+	aw882xx_dsp.o \
+	aw882xx_bin_parse.o \
+	aw882xx_spin.o

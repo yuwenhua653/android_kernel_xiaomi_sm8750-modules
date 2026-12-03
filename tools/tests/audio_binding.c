@@ -23,7 +23,7 @@ static void *of_find_property(struct device_node *n, const char *s, void *p) { r
 static int of_count_phandle_with_args(struct device_node *n, const char *s, const char *a) { return count; }
 static int of_property_read_u32(struct device_node *n, const char *s, u32 *v) { *v=tdm; return 0; }
 static int dev_err_probe(struct device *d, int error, const char *s, ...) { return error; }
-static void of_node_put(void *p) { struct device_node *n=p; assert(n->refs>0); n->refs--; }
+static void of_node_put(void *p) { struct device_node *n=p; if(n) { assert(n->refs>0); n->refs--; } }
 static void *devm_kcalloc(struct device *d, size_t n, size_t size, int flags) {
  if (++allocations==fail_alloc) return NULL;
  void *p=calloc(n,size); assert(p); allocs[nallocs++]=p; return p;
@@ -42,10 +42,22 @@ static int devm_add_action_or_reset(struct device *d, void (*fn)(void *), void *
 static int of_device_is_available(struct device_node *n) { return n->available; }
 static int of_property_read_bool(struct device_node *n, const char *s) { return n->marker; }
 static int of_device_is_compatible(struct device_node *n, const char *s) {
- return (n->family==1 && !strcmp(s,"tfa,tfa98xx")) || (n->family==2 && !strcmp(s,"si,sia91xx-i2c"));
+ return (n->family==1 && !strcmp(s,"tfa,tfa98xx")) || (n->family==2 && !strcmp(s,"si,sia91xx-i2c")) ||
+        (n->family==4 && !strcmp(s,"awinic,aw882xx_smartpa")) ||
+        (n->family==5 && !strcmp(s,"foursemi,fs16xx"));
 }
 static int snd_soc_get_dai_name(struct of_phandle_args *a, const char **name) { *name=a->np->dai; return a->np->dai_error; }
 #include "sun-annibale.c"
+static struct device_node sound_card;
+static struct device_node *next_card(struct device_node *previous) {
+ if (previous) { of_node_put(previous); return NULL; }
+ sound_card.refs++; return &sound_card;
+}
+#define EXPORT_SYMBOL_GPL(sym)
+#define for_each_compatible_node(np, type, compat) \
+ for ((np) = next_card(NULL); (np); (np) = next_card(np))
+#include "sun-annibale-selection.c"
+
 static struct snd_soc_dai_link_component dummy;
 static struct snd_soc_dai_link links[3];
 static struct device dev;
@@ -82,6 +94,21 @@ static void accepted(void) {
  cleanup();
 }
 int main(void) {
+ sound_card.available=1;
+ for(int family=4;family<=5;family++) {
+  setup(); nodes[0].family=nodes[1].family=family;
+  struct device amp={.of_node=&nodes[1]};
+  assert(annibale_smartpa_selected(&amp));
+  assert(!nodes[0].refs && !nodes[1].refs && !sound_card.refs);
+  providers[1]=providers[0]; assert(!annibale_smartpa_selected(&amp)); providers[1]=&nodes[1];
+  nodes[0].marker=0; assert(!annibale_smartpa_selected(&amp)); nodes[0].marker=1;
+  nodes[0].family=1; assert(!annibale_smartpa_selected(&amp)); nodes[0].family=family;
+  sound_card.available=0; assert(!annibale_smartpa_selected(&amp)); sound_card.available=1;
+  count=1; assert(!annibale_smartpa_selected(&amp)); count=2;
+  assert(!nodes[0].refs && !nodes[1].refs && !sound_card.refs);
+  accepted();
+ }
+
  setup(); property=0; rejected(0);
  for(int n=0;n<4;n++) { if(n==2) continue; setup(); count=n; rejected(-EINVAL); }
  setup(); tdm=0; rejected(-EINVAL);

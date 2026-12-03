@@ -90,3 +90,21 @@ policy, integrate matching DSP firmware and TFA container or `sipa.bin`, audit
 HAL/AGM mixer and route contracts, and validate speaker/receiver, microphones,
 USB/Bluetooth audio, suspend/resume and error recovery on hardware. No boot,
 sound output, protection/calibration, volume or thermal result is claimed.
+
+### Annibale vendor codecs
+
+The full audio profile also builds SDCA register support, AW882xx, CS35L43,
+FS19xx and TAS25xx from the public MiCode Annibale audio release. The WCD9378
+register list has 824 entries. The debugfs provider and codec share the
+create and remove interfaces found in both reference WCD9378 modules. The
+register files retain their stock modes and the provider checks the codec's
+register list before single-register access. The original register list,
+interface definitions and driver sources come from
+[MiCode commit 9147f89e4e58](https://github.com/MiCode/vendor_qcom_opensource_audio-kernel/tree/9147f89e4e5814fe172f0f5cd3b774642c27c282).
+
+The TFA and SIA staging policies select WCD9378 and its SDCA dependency.
+All four additional amplifiers are compiled separately for qualification.
+AW882xx and FS19xx check the enabled sound card's two codec phandles before
+touching the bus, and registered ASoC providers supply their DAI names.
+The 32 board compositions select TFA or SIA. The alternative amplifiers
+have no device-probe result on these boards.
