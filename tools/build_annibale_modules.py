@@ -242,6 +242,15 @@ def verify_annibale_codecs(stage, modules):
                         ('sdca_devices_debugfs_dentry_remove', 0x6d7d7cff)]:
         if provided.get(symbol) != crc or used.get(symbol) != crc:
             raise ValueError(f'wcd9378: SDCA provider or consumer disagrees with stock {symbol}')
+    codec = targets['wcd9378_dlkm'][0]
+    machine = root.parent / 'machine_dlkm.ko'
+    symbol = 'wcd9378_mbhc_hs_detect'
+    _, machine_imports = module_info(machine)
+    if exports(codec).get(symbol) != 0x7fcc9736 or machine_imports.get(symbol) != 0x7fcc9736:
+        raise ValueError('machine/WCD9378 headset detection interface differs from both ROMs')
+    if not any(b'USB Headset Direction\0' in data for section, data in sections(machine).items()
+               if section.startswith('.rodata')):
+        raise ValueError('machine_dlkm: missing USB Headset Direction mixer control')
 
 
 def verify_secure_nfc(stage, modules):

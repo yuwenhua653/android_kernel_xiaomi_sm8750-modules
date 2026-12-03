@@ -1066,14 +1066,23 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 			mbhc->mbhc_cb->enable_mb_source(mbhc, true);
 		mbhc->btn_press_intr = false;
 		mbhc->is_btn_press = false;
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+		WRITE_ONCE(mbhc->mbhc_cfg->flip_switch, false);
+#endif
 		if (mbhc->mbhc_fn)
 			mbhc->mbhc_fn->wcd_mbhc_detect_plug_type(mbhc);
 	} else if ((mbhc->current_plug != MBHC_PLUG_TYPE_NONE)
 			&& !detection_type) {
-		/*Disable micbias2 before disable L_DET*/
+		/* Disable micbias2 before disabling L_DET. */
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+		if (mbhc->mbhc_cb->mbhc_micbias_control)
+			mbhc->mbhc_cb->mbhc_micbias_control(component, MIC_BIAS_2,
+							      MICB_DISABLE);
+#else
 		if (mbhc->mbhc_cb->mbhc_force_micbias_disable)
 			mbhc->mbhc_cb->mbhc_force_micbias_disable(
 					component, MIC_BIAS_2);
+#endif
 
 		/* Disable external voltage source to micbias if present */
 		if (mbhc->mbhc_cb->enable_mb_source)
@@ -1542,18 +1551,28 @@ static int wcd_mbhc_initialise(struct wcd_mbhc *mbhc)
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_L_DET_EN, 1);
 
 	if (mbhc->mbhc_cfg->enable_usbc_analog) {
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+		/* Annibale analog USB insertion debounce is 192 ms. */
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_INSREM_DBNC, 8);
+#else
 		/* Insertion debounce set to 48ms */
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_INSREM_DBNC, 4);
+#endif
 	} else {
 		/* Insertion debounce set to 96ms */
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_INSREM_DBNC, 6);
 	}
 
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+	/* Annibale headset button debounce is 32 ms. */
+	WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_BTN_DBNC, 3);
+#else
 	if (mbhc->mbhc_cb->mbhc_button_debounce_set)
 		mbhc->mbhc_cb->mbhc_button_debounce_set(component);
 	else
 		/* Button Debounce set to 16ms */
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_BTN_DBNC, 2);
+#endif
 
 	/* enable bias */
 	mbhc->mbhc_cb->mbhc_bias(component, true);

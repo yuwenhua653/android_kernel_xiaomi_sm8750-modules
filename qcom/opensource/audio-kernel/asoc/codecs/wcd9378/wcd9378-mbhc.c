@@ -827,6 +827,7 @@ static void wcd9378_mbhc_bcs_enable(struct wcd_mbhc *mbhc,
 		wcd9378_disable_bcs_before_slow_insert(mbhc->component, true);
 }
 
+#ifndef CONFIG_XIAOMI_ANNIBALE_AUDIO
 static void wcd9378_mbhc_debounce_time_set(struct snd_soc_component *component)
 {
 	snd_soc_component_update_bits(component,
@@ -847,6 +848,8 @@ static int wcd9378_mbhc_force_micbias_disable(struct snd_soc_component *componen
 
 	return wcd9378_micbias_control(component, micb_num, MICB_DISABLE, false);
 }
+
+#endif
 
 static const struct wcd_mbhc_cb mbhc_cb = {
 	.request_irq = wcd9378_mbhc_request_irq,
@@ -874,8 +877,10 @@ static const struct wcd_mbhc_cb mbhc_cb = {
 	.mbhc_moisture_polling_ctrl = wcd9378_mbhc_moisture_polling_ctrl,
 	.mbhc_moisture_detect_en = wcd9378_mbhc_moisture_detect_en,
 	.bcs_enable = wcd9378_mbhc_bcs_enable,
+#ifndef CONFIG_XIAOMI_ANNIBALE_AUDIO
 	.mbhc_button_debounce_set = wcd9378_mbhc_debounce_time_set,
 	.mbhc_force_micbias_disable = wcd9378_mbhc_force_micbias_disable,
+#endif
 };
 
 static int wcd9378_get_hph_type(struct snd_kcontrol *kcontrol,

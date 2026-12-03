@@ -144,6 +144,19 @@ static struct wcd_mbhc_config wcd_mbhc_cfg = {
 	.moisture_duty_cycle_en = true,
 };
 
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+static int sun_headset_direction_get(struct snd_kcontrol *kcontrol,
+				     struct snd_ctl_elem_value *value)
+{
+	value->value.integer.value[0] = READ_ONCE(wcd_mbhc_cfg.flip_switch);
+	return 0;
+}
+
+static const struct snd_kcontrol_new sun_headset_direction =
+	SOC_SINGLE_EXT("USB Headset Direction", 0, 0, UINT_MAX, 0,
+		       sun_headset_direction_get, NULL);
+#endif
+
 static bool msm_usbc_swap_gnd_mic(struct snd_soc_component *component, bool active)
 {
 	int ret = 0;
@@ -155,6 +168,8 @@ static bool msm_usbc_swap_gnd_mic(struct snd_soc_component *component, bool acti
 		return false;
 
 	if (pdata->fsa_handle) {
+		if (!IS_ENABLED(CONFIG_QCOM_FSA4480_I2C))
+			return false;
 		ret = fsa4480_switch_event(pdata->fsa_handle, FSA_MIC_GND_SWAP);
 	} else {
 #if IS_ENABLED(CONFIG_QCOM_WCD_USBSS_I2C)
@@ -164,12 +179,17 @@ static bool msm_usbc_swap_gnd_mic(struct snd_soc_component *component, bool acti
 		else if (wcd_mbhc_cfg.enable_usbc_analog)
 			ret = wcd_usbss_switch_update(WCD_USBSS_GND_MIC_SWAP_AATC,
 							WCD_USBSS_CABLE_CONNECT);
-	}
-#endif
-	if (ret == 0)
-		return true;
-	else
+		else
+			return false;
+#else
 		return false;
+#endif
+	}
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+	if (!ret)
+		WRITE_ONCE(wcd_mbhc_cfg.flip_switch, true);
+#endif
+	return ret == 0;
 }
 
 static void msm_parse_upd_configuration(struct platform_device *pdev,
@@ -2160,6 +2180,12 @@ static int msm_rx_tx_codec_init(struct snd_soc_pcm_runtime *rtd)
 		return ret;
 	}
 
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+	ret = snd_soc_add_component_controls(lpass_cdc_component,
+					     &sun_headset_direction, 1);
+	if (ret)
+		return ret;
+#endif
 	dapm = snd_soc_component_get_dapm(lpass_cdc_component);
 
 	snd_soc_dapm_new_controls(dapm, msm_int_dapm_widgets,

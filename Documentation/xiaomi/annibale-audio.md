@@ -108,3 +108,15 @@ AW882xx and FS19xx check the enabled sound card's two codec phandles before
 touching the bus, and registered ASoC providers supply their DAI names.
 The 32 board compositions select TFA or SIA. The alternative amplifiers
 have no device-probe result on these boards.
+
+### WCD9378 headset detection
+
+The Annibale ASoC machine exposes Xiaomi's `USB Headset Direction` control.
+A new plug detection clears the state, and a successful MIC/GND switch sets it.
+A missing or failed switch leaves the state alone. Both the WCD9378 and machine
+modules use the MiCode Annibale MBHC configuration layout. The headset-detect
+import in both reference machine modules has CRC `0x7fcc9736`. The build checks
+this against the compiled provider and consumer along with the mixer name.
+The public board source also sets the analog insertion debounce to 192 ms and
+the button debounce to 32 ms. Hardware insertion, button and audio routing
+still require an Annibale device. [MiCode Annibale audio source](https://github.com/MiCode/vendor_qcom_opensource_audio-kernel/tree/9147f89e4e5814fe172f0f5cd3b774642c27c282)

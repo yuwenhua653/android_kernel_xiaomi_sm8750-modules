@@ -79,8 +79,9 @@ class PowerDtTests(unittest.TestCase):
             nodes[path]['power-domains'] = pack(1)
         props('qcom,ddr-cooling-device')['interconnects'] = pack(1, 3, 1, 513)
         props('qcom,devfreq-cdev')['qcom,devfreq'] = pack(1)
-        for i in range(8):
-            nodes[f'/cpu{i}'] = {'device_type': b'cpu\0', 'clocks': pack(2, 0 if i < 6 else 1)}
+        for i, mpidr in enumerate((0, 0x100, 0x200, 0x300, 0x400, 0x500, 0x10000, 0x10100)):
+            nodes[f'/cpu{i}'] = {'device_type': b'cpu\0', 'reg': pack(0, mpidr),
+                                 'clocks': pack(2, 0 if i < 6 else 1)}
         self.tree = SimpleNamespace(nodes=nodes)
 
     def test_typed_numeric_arguments_are_not_phandles(self):

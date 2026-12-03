@@ -441,6 +441,11 @@ struct wcd_mbhc_config {
 	u32 enable_usbc_analog;
 	bool moisture_duty_cycle_en;
 	bool usbss_hsj_connect_enable;
+#ifdef CONFIG_XIAOMI_ANNIBALE_AUDIO
+	int uart_audio_switch_gpio;
+	struct device_node *uart_audio_switch_gpio_p;
+	bool flip_switch;
+#endif
 };
 
 struct wcd_mbhc_intr {
@@ -532,9 +537,11 @@ struct wcd_mbhc_cb {
 	void (*mbhc_moisture_detect_en)(struct wcd_mbhc *mbhc, bool enable);
 	void (*surge_reset_routine)(struct wcd_mbhc *mbhc);
 	void (*zdet_leakage_resistance)(struct wcd_mbhc *mbhc, bool enable);
+#ifndef CONFIG_XIAOMI_ANNIBALE_AUDIO
 	void (*mbhc_button_debounce_set)(struct snd_soc_component *component);
 	int (*mbhc_force_micbias_disable)(struct snd_soc_component *component,
 				int micb_num);
+#endif
 };
 
 struct wcd_mbhc_fn {
