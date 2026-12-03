@@ -124,6 +124,7 @@ def build_options(kernel, stage, profile='media'):
     if profile == 'audio':
         options += ['CONFIG_XIAOMI_ANNIBALE_AUDIO=y',
                     'CONFIG_XIAOMI_ANNIBALE_AUDIO_MODULES=m',
+                    'CONFIG_XIAOMI_ANNIBALE_NFC_SECURE=y',
                     'CONFIG_XIAOMI_ANNIBALE_CAMERA_MODULES=m',
                     'CONFIG_XIAOMI_ANNIBALE_IPCLITE_TEST=m']
     return options
@@ -203,6 +204,33 @@ def verify_camera_messenger(stage, modules):
     for node in (b'cam_msger\0', b'cam_intentaware_fsys\0'):
         if node not in strings:
             raise ValueError(f'cameramsger: missing interface name {node!r}')
+
+
+def verify_thermal_hal(kout, modules):
+    path = kout / 'drivers/thermal/mi_thermal_interface.ko'
+    if modules.get('mi_thermal_interface', {}).get('path') != str(path):
+        raise ValueError('missing source-built Annibale thermal HAL interface')
+    names = set("""temp_state cpu_limits sconfig screen_state boost board_sensor board_sensor_temp
+        board_sensor_second_temp board_sensor_other_temp balance_mode modem_limit wifi_limit flash_state
+        torch_level torch_real_level thermal_max_brightness display_therm_temp voice_limit super_hdr
+        cloud_game dynamic_tj market_download_limit board_sensor_temp_comp poor_modem_limit
+        cpu_nolimit_temp ntn_limit modem_level ambient_sensor ambient_sensor_temp boot_complete
+        charger_temp usb_online powersave_mode power_level""".split())
+    symbols = sections(path).get('.strtab', b'').split(b'\0')
+    attributes = {token.split(b'.', 1)[0][9:].decode('ascii') for token in symbols
+                  if token.startswith(b'dev_attr_')}
+    if names - attributes:
+        raise ValueError(f'thermal: missing sysfs attributes {sorted(names - attributes)}')
+
+
+def verify_secure_nfc(stage, modules):
+    path = stage / 'nxp/opensource/driver/nxp-nci.ko'
+    nfc = modules.get('nxp_nci', {})
+    if nfc.get('path') != str(path) or 'smcinvoke_dlkm' not in nfc.get('depends', ()):
+        raise ValueError('nxp_nci: expected source build with smcinvoke_dlkm dependency')
+    _, imports = module_info(path)
+    if imports.get('get_client_env_object') != 0x2b040504:
+        raise ValueError('nxp_nci: missing stock get_client_env_object interface')
 
 
 def verify_bootinfo(kout, modules):
@@ -405,6 +433,9 @@ def main():
                 verify_synx_ipclite_test(stage, report['modules'])
                 verify_board_interfaces(stage, report['modules'], 'CONFIG_MI_CAM_WALT=y' in config.splitlines())
                 verify_camera_messenger(stage, report['modules'])
+                verify_secure_nfc(stage, report['modules'])
+                if 'CONFIG_MI_THERMAL_INTERFACE=m' in config.splitlines():
+                    verify_thermal_hal(kout, report['modules'])
                 if 'CONFIG_XIAOMI_PMIC_BOOTINFO=m' in config.splitlines():
                     verify_bootinfo(kout, report['modules'])
                 if 'CONFIG_MI_SCHED_PENALTY=m' in config.splitlines():

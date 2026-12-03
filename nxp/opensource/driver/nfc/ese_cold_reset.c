@@ -38,7 +38,7 @@ int nfc_ese_pwr(struct nfc_dev *nfc_dev, unsigned long arg)
 		} else {
 			pr_debug("ven already HIGH\n");
 		}
-		nfc_dev->is_ese_session_active = true;
+		WRITE_ONCE(nfc_dev->is_ese_session_active, true);
 	} else if (arg == ESE_POWER_OFF) {
 		if (!nfc_dev->nfc_ven_enabled) {
 			pr_debug("NFC not enabled, disabling ven\n");
@@ -46,12 +46,10 @@ int nfc_ese_pwr(struct nfc_dev *nfc_dev, unsigned long arg)
 		} else {
 			pr_debug("keep ven high as NFC is enabled\n");
 		}
-		nfc_dev->is_ese_session_active = false;
+		WRITE_ONCE(nfc_dev->is_ese_session_active, false);
 #ifdef NFC_SECURE_PERIPHERAL_ENABLED
-		if (nfc_dev->configs.CNSS_NFC_HW_SECURE_ENABLE == true) {
-			if(chk_eSE_pwr_off)
-			  up(&sem_eSE_pwr_off);
-		}
+		if (nfc_dev->configs.CNSS_NFC_HW_SECURE_ENABLE)
+			wake_up_all(&nfc_dev->ese_power_wq);
 #endif
 	} else if (arg == ESE_POWER_STATE) {
 		/* get VEN gpio state for eSE, as eSE also enabled through same GPIO */

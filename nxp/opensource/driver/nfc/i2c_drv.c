@@ -156,7 +156,7 @@ int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 
 			if (gpio_get_value(nfc_gpio->irq))
 				break;
-			if(!nfc_dev->secure_zone) {
+			if (!READ_ONCE(nfc_dev->secure_zone)) {
 				if (!gpio_get_value(nfc_gpio->ven)) {
 					pr_info("NxpDrv: %s: releasing read\n", __func__);
 					ret = -EIO;
@@ -389,12 +389,16 @@ int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	if (ret <= 0) {
 		pr_err("NxpDrv: %s: unable to request nfc irq gpio [%d]\n", __func__,
 		       nfc_gpio->irq);
-		goto err_free_gpio;
+		goto err_free_write_kbuf;
 	}
 	client->irq = ret;
 
 	/* init mutex and queues */
 	init_waitqueue_head(&nfc_dev->read_wq);
+#ifdef NFC_SECURE_PERIPHERAL_ENABLED
+	init_waitqueue_head(&nfc_dev->ese_power_wq);
+	mutex_init(&nfc_dev->zone_lock);
+#endif
 	mutex_init(&nfc_dev->read_mutex);
 	mutex_init(&nfc_dev->write_mutex);
 	mutex_init(&nfc_dev->dev_ref_mutex);
@@ -422,32 +426,28 @@ int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
 		goto err_ldo_config_failed;
 	}
 #ifdef NFC_SECURE_PERIPHERAL_ENABLED
-	if( nfc_dev->configs.CNSS_NFC_HW_SECURE_ENABLE == true) {
-	    /*Check NFC Secure Zone status*/
-	    if(!nfc_hw_secure_check()) {
-		   nfc_post_init(nfc_dev);
-		   nfc_dev->secure_zone = false;
-	    }
-	    else {
-		   nfc_dev->secure_zone = true;
-            }
-	    pr_info("NxpDrv: %s:nfc secure_zone = %s", __func__, nfc_dev->secure_zone ? "true" : "false");
-	}else {
-		nfc_post_init(nfc_dev);
-	}
-#else
-	nfc_dev->secure_zone = false;
-	nfc_post_init(nfc_dev);
+	nfc_dev->secure_zone = nfc_dev->configs.CNSS_NFC_HW_SECURE_ENABLE &&
+			       nfc_hw_secure_check();
 #endif
+	if (!nfc_dev->secure_zone) {
+		ret = nfc_post_init(nfc_dev);
+		if (ret)
+			goto err_release_ldo;
+	}
 	device_init_wakeup(&client->dev, true);
 	i2c_set_clientdata(client, nfc_dev);
 	i2c_dev->irq_wake_up = false;
-	nfc_dev->is_ese_session_active = false;
+	smp_store_release(&nfc_dev->probe_ready, true);
 
 	pr_info("NxpDrv: %s: probing nfc i2c success\n", __func__);
 	return 0;
 
 
+err_release_ldo:
+	if (nfc_dev->reg) {
+		nfc_ldo_unvote(nfc_dev);
+		regulator_put(nfc_dev->reg);
+	}
 err_ldo_config_failed:
 	free_irq(client->irq, nfc_dev);
 err_nfc_misc_unregister:
@@ -456,8 +456,8 @@ err_mutex_destroy:
 	mutex_destroy(&nfc_dev->dev_ref_mutex);
 	mutex_destroy(&nfc_dev->read_mutex);
 	mutex_destroy(&nfc_dev->write_mutex);
-err_free_gpio:
 	gpio_free_all(nfc_dev);
+err_free_write_kbuf:
 	kfree(nfc_dev->write_kbuf);
 err_free_read_kbuf:
 	kfree(nfc_dev->read_kbuf);
@@ -491,7 +491,8 @@ int nfc_i2c_dev_remove(struct i2c_client *client)
 #endif
 	}
 
-	gpio_set_value(nfc_dev->configs.gpio.ven, 0);
+	if (nfc_dev->post_initialized)
+		gpio_set_ven(nfc_dev, 0);
 	// HW dependent delay before LDO goes into LPM mode
 	usleep_range(10000, 10100);
 	if (nfc_dev->reg) {

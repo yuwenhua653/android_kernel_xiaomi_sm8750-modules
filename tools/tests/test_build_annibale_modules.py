@@ -20,7 +20,8 @@ class IpcliteBuildTests(unittest.TestCase):
         for profile in ('media', 'platform', 'network', 'audio'):
             options = build_options(Path('kernel'), Path('stage'), profile)
             self.assertIn('CONFIG_DISABLE_TEST_MODULES=y', options)
-            for setting in ('CONFIG_XIAOMI_ANNIBALE_IPCLITE_TEST=m', 'CONFIG_XIAOMI_ANNIBALE_CAMERA_MODULES=m'):
+            for setting in ('CONFIG_XIAOMI_ANNIBALE_IPCLITE_TEST=m', 'CONFIG_XIAOMI_ANNIBALE_CAMERA_MODULES=m',
+                            'CONFIG_XIAOMI_ANNIBALE_NFC_SECURE=y'):
                 self.assertEqual(setting in options, profile == 'audio')
 
     @unittest.skipUnless(MAKE, 'GNU make is needed to evaluate Kbuild')

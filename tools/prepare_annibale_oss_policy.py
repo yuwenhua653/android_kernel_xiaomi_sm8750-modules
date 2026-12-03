@@ -51,7 +51,7 @@ MCA = (
     'qcom_adsp_pd_protocol',
 )
 PUMP_PATH = 'drivers/power/supply/mca-oss/mca_hardware_ic/charge_pump_ic/sc8581/sc8581.ko'
-LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'sc8581') + MCA
+LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface', 'sc8581') + MCA
 BOARD_COMPATIBLES = {'sc8581': 'sc8585_master', 'bcl_pmic5': 'qcom,pm8550-bcl-v5',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
@@ -132,7 +132,10 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
     if not Path(modules['sc8581']['path']).as_posix().endswith('/' + PUMP_PATH):
         raise ValueError('sc8581: expected the full MCA charge-pump source module')
     for consumer, provider in (('mi_cam', 'sched_walt'), ('lpass_cdc_dlkm', 'typec_analog_acc_dlkm'),
-                               ('typec_analog_acc_dlkm', 'ucsi_qti_glink'), ('hardwareinfo', 'minidump')):
+                               ('typec_analog_acc_dlkm', 'ucsi_qti_glink'), ('hardwareinfo', 'minidump'),
+                               ('mi_thermal_interface', 'panel_event_notifier'),
+                               ('mi_thermal_interface', 'mca_event'), ('mi_thermal_interface', 'mca_smart_charge'),
+                               ('nxp_nci', 'smcinvoke_dlkm')):
         if provider not in modules.get(consumer, {}).get('depends', ()):
             raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
     if owners.get('typec_analog_acc_dlkm') != 'vendor_dlkm':

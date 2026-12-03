@@ -147,11 +147,6 @@ do { \
 	} \
 } while (0)
 
-#ifdef NFC_SECURE_PERIPHERAL_ENABLED
-static struct semaphore sem_eSE_pwr_off;
-static bool chk_eSE_pwr_off;
-#endif
-
 enum ese_ioctl_request {
 	/* eSE POWER ON */
 	ESE_POWER_ON = 0,
@@ -271,6 +266,12 @@ struct nfc_dev {
 	uint8_t fw_major_version;
 	bool is_vreg_enabled;
 	bool is_ese_session_active;
+	bool post_initialized;
+	bool probe_ready;
+#ifdef NFC_SECURE_PERIPHERAL_ENABLED
+	wait_queue_head_t ese_power_wq;
+	struct mutex zone_lock;
+#endif
 	bool release_read;
 	union {
 		struct i2c_dev i2c_dev;
