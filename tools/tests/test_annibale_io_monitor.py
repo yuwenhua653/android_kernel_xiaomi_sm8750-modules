@@ -317,7 +317,7 @@ static void ufs_and_reporting(void)
     int bytes = 128;
     struct seq_file seq = { 0 };
     struct kernel_param param = { &switches[IO_PROC] };
-    char buf[8];
+    char buf[PAGE_SIZE];
 
     io_ufs_send(NULL, NULL, &lrb);
     io_ufs_done(NULL, NULL, &lrb);
