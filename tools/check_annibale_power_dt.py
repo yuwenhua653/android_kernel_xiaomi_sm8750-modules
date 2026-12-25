@@ -244,6 +244,7 @@ def main():
     sys.path.insert(0, str(args.devicetrees / 'tools'))
     from annibale_fdt import Fdt, cells
     from annibale_restart_wifi import inspect_board, reject_mutations
+    from annibale_boot_stats import check_boot
     from annibale_ipc import inspect_ipc, check_ipc_rejections
     from annibale_peripherals import check_peripherals, negative_checks
     from annibale_monitor_inputs import check_pmu, check_pmu_cases
@@ -265,6 +266,7 @@ def main():
                 result['board_services'] = inspect_board_services(tree, cells)
                 result['qmi_thermal'] = inspect_qmi_thermal(tree, cells)
                 result['ipc'] = inspect_ipc(tree, cells)
+                result['boot_counters'] = check_boot(tree.nodes)
                 result['ipc_rejections'] = check_ipc_rejections(tree, cells)
                 result['peripherals'] = check_peripherals(tree.nodes, enabled)
                 result['peripheral_rejections'] = negative_checks(tree.nodes, enabled)

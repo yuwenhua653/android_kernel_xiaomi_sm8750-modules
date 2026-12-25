@@ -131,6 +131,9 @@ def main():
     if any(m['name'] == 'qti_fixed_regulator' for m in staged['modules']):
         from annibale_native_dt import check_avdd_images
         check_avdd_images(dtb, dtbo)
+    if any(m['name'] in ('glink_pkt', 'boot_stats') for m in staged['modules']):
+        from annibale_boot_stats import check_raw_bases
+        check_raw_bases(dtb)
     for name in ('.config', 'arch/arm64/boot/Image', 'Module.symvers', 'include/config/kernel.release'):
         require(file_sha(args.kernel_out / name) == staged['kernel_input_sha256'][name], 'kernel/stage input mismatch')
     config = (args.kernel_out / '.config').read_text().splitlines()

@@ -3,8 +3,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-IPC_MODULES = ('smp2p_sleepstate', 'qsee_ipc_irq_bridge')
 GLINK_PKT = 'glink_pkt'
+IPC_MODULES = ('smp2p_sleepstate', 'qsee_ipc_irq_bridge', GLINK_PKT)
 IPC_PROVIDERS = {
     'smp2p_sleepstate': ('smem', 'qcom_ipcc', 'smp2p'),
     'qsee_ipc_irq_bridge': ('qcom_ipcc', 'qcom_ipc_logging', 'rproc_qcom_common', 'qcom_spss'),
@@ -50,14 +50,11 @@ def _require(ok, message):
         raise ValueError(message)
 
 
-def check_ipc_order(seq, include_glink=False):
-    """The normal plan must not silently acquire the experimental packet driver."""
+def check_ipc_order(seq):
+    """Check the three consumers against all of their transport providers."""
     order = [Path(s).stem.replace('-', '_') for s in seq]
-    wanted = IPC_MODULES + ((GLINK_PKT,) if include_glink else ())
-    if not include_glink:
-        _require(GLINK_PKT not in order, 'glink_pkt is restricted to disposable trials')
     checks = 0
-    for module in wanted:
+    for module in IPC_MODULES:
         _require(order.count(module) == 1, f'{module}: expected exactly one entry')
         for provider in IPC_PROVIDERS[module]:
             _require(order.count(provider) == 1 and order.index(provider) < order.index(module),
@@ -165,7 +162,7 @@ def inspect_ipc(tree, cells):
                                'provider': IPCC, 'irq': [16, 1, 1], 'ssr': 'spss'},
         'glink_pkt': {'path': GLINK, 'ports': len(CHANNELS),
                       'close_on_last_fd': [row[3] for row in CHANNELS if row[-1]],
-                      'experimental': True},
+                      'mapped_rx': 'private snapshots', 'hardware_verified': False},
     }
 
 

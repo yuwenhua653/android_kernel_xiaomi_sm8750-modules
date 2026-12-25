@@ -74,18 +74,20 @@ class IPCContracts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inspect_ipc(tree, cells)
 
-    def test_order_and_temporary_trial(self):
+    def test_required_packet_order(self):
         providers = list(dict.fromkeys(n for seq in IPC_PROVIDERS.values() for n in seq))
         valid = providers + list(IPC_MODULES)
-        self.assertEqual(check_ipc_order([n.replace('_', '-') + '.ko' for n in valid]), 7)
-        self.assertEqual(check_ipc_order(valid + [GLINK_PKT], include_glink=True), 11)
+        self.assertEqual(check_ipc_order([n.replace('_', '-') + '.ko' for n in valid]), 11)
         for sequence in [valid + [GLINK_PKT], valid + [IPC_MODULES[0]], valid + ['smp2p'],
                          [n for n in valid if n != 'rproc_qcom_common'],
                          [n for n in valid if n != 'qcom_ipcc'] + ['qcom_ipcc']]:
             with self.assertRaises(ValueError):
                 check_ipc_order(sequence)
+        for name in (GLINK_PKT, *IPC_PROVIDERS[GLINK_PKT]):
+            with self.assertRaises(ValueError):
+                check_ipc_order([n for n in valid if n != name])
         with self.assertRaises(ValueError):
-            check_ipc_order(valid, include_glink=True)
+            check_ipc_order([GLINK_PKT] + providers + list(IPC_MODULES[:-1]))
 
 
 if __name__ == '__main__':

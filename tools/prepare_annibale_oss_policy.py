@@ -71,6 +71,9 @@ MONITOR_CONFIG = (
     'QTI_QCOM_SCMI_CLIENT', 'QTI_SCMI_VENDOR_PROTOCOL',
 )
 BOARD_LATE = {
+    'glink_pkt': '17 ADSP, CDSP and modem packet ports including both IMS subscriptions.',
+    'boot_stats': 'Read the bootloader IMEM counters and the 32768 Hz MPM sleep counter.',
+    'msm_show_epoch': 'Record matched suspend and resume epoch points using Android hooks.',
     'qti_fixed_regulator': 'Annibale uses a GPIO-free, self-referencing AVDD proxy.',
     'qrtr_mhi': 'The Kiwi WLAN controller uses the MHI IPCR channel for QRTR.',
     'msm_show_resume_irq': 'The GIC resume diagnostic is present in both late load lists.',
@@ -100,6 +103,7 @@ BOARD_LATE = {
     'qti_userspace_cdev': 'The display-fps cooling maps use the userspace cooling device.',
 }
 BOARD_IMPORTS = {
+    'glink_pkt': ('qcom_ipc_logging', 'qcom_glink'),
     'qti_fixed_regulator': ('proxy_consumer', 'debug_regulator'),
     'qrtr_mhi': ('mhi', 'qrtr'),
     'pmic_pon_log': ('qcom_ipc_logging',),
@@ -119,7 +123,8 @@ BOARD_IMPORTS = {
 }
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
         'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES + tuple(BOARD_LATE)
-BOARD_COMPATIBLES = {'qti_fixed_regulator': 'qti-regulator-fixed',
+BOARD_COMPATIBLES = {'glink_pkt': 'qcom,glinkpkt',
+                     'qti_fixed_regulator': 'qti-regulator-fixed',
                      'pmic_pon_log': 'qcom,pmic-pon-log',
                      'qcom_reboot_reason': 'qcom,reboot-reason',
                      'msm_show_resume_irq': 'qcom,show-resume-irqs',
@@ -137,6 +142,7 @@ BOARD_COMPATIBLES = {'qti_fixed_regulator': 'qti-regulator-fixed',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
 SUPPLIERS = {
+    'glink_pkt': ('qcom_glink_smem', 'Packet channels use the remote GLINK SMEM transport.'),
     'msm_drm': ('qti_fixed_regulator', 'Register the display regulator proxy before DRM.'),
     'cnss2': ('qrtr_mhi', 'Bind the IPCR transport before CNSS starts Kiwi firmware discovery.'),
     'qcom_reboot_reason': ('nvmem_qcom_spmi_sdam', 'Use the 0x7100 SDAM restart cell.'),
@@ -222,6 +228,8 @@ def extend(policy, *, os4_services=False):
             'name': name, 'source': 'source-build', 'partition': partition,
             'reason': 'Selected only in the reviewed HyperOS 4 normal load list.'
         } for name, partition in OS4_SERVICES.items())
+    result['board_requires']['glink_pkt'] = {
+        'modules': ['qcom_q6v5_pas'], 'reason': 'Register DSP and modem processors first.'}
     for name in ('qcom_reboot_reason', 'pmic_pon_log'):
         result['board_requires'][name] = {
             'modules': ['spmi_pmic_arb', 'qcom_spmi_pmic'],
@@ -293,6 +301,8 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
         for provider in providers:
             if provider not in modules.get(consumer, {}).get('depends', ()):
                 raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
+    if 'qcom_q6v5_pas' not in board.get('glink_pkt', ()):
+        raise ValueError('glink_pkt: missing OSS board supplier qcom_q6v5_pas')
     check_monitor_plan(modules, owners, builtins)
     check_service_placement(policy, owners, builtins)
     if owners.get('typec_analog_acc_dlkm') != 'vendor_dlkm':

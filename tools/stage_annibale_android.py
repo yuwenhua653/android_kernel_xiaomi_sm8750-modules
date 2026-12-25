@@ -156,6 +156,8 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
         check_peripheral_plan(config, plan, verification)
         from annibale_restart_wifi import check_providers
         check_providers(config, plan, verification)
+        from annibale_boot_stats import check_stage
+        check_stage(config, plan, verification)
     if plan.get('audio_variant') not in ('tfa', 'sia'):
         raise ValueError('explicit audio family required')
     if output.exists() or output.is_symlink():
