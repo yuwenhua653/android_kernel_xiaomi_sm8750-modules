@@ -61,6 +61,10 @@ int main(void)
 	assert(!residency_mhz(old, now, 2));
 	assert(calibrated(v, 10) == 260);
 	assert(!calibrated(v, 20));
+	v = (struct gflt_load_info){200, 120, 105, 11};
+	assert(!calibrated(v, 10));
+	v.ram_wait = 12;
+	assert(calibrated(v, 10) == 108);
 	v.ram_time = 0;
 	assert(!calibrated(v, 0));
 	v.ram_time = UINT64_MAX;

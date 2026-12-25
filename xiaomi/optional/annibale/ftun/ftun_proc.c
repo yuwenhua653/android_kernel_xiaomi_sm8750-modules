@@ -5,8 +5,6 @@
 #include "ftun.h"
 
 #ifdef CONFIG_PROC_FS
-struct linux_ftun_mib *ftun_statistics;
-
 static const struct snmp_mib ftun_mib_list[] = {
 	SNMP_MIB_ITEM("FtunCurrTxSw", LINUX_MIB_FTUNCURRTXSW),
 	SNMP_MIB_ITEM("FtunCurrRxSw", LINUX_MIB_FTUNCURRRXSW),
@@ -21,10 +19,10 @@ static const struct snmp_mib ftun_mib_list[] = {
 static int ftun_statistics_seq_show(struct seq_file *seq, void *v)
 {
 	unsigned long buf[LINUX_MIB_FTUNMAX] = {};
-	// struct net *net = seq->private;
+	struct net *net = seq->private;
 	int i;
 
-	snmp_get_cpu_field_batch(buf, ftun_mib_list, ftun_statistics);
+	snmp_get_cpu_field_batch(buf, ftun_mib_list, ftun_pernet(net)->stats);
 	for (i = 0; ftun_mib_list[i].name; i++)
 		seq_printf(seq, "%-32s\t%lu\n", ftun_mib_list[i].name, buf[i]);
 
@@ -34,25 +32,32 @@ static int ftun_statistics_seq_show(struct seq_file *seq, void *v)
 
 int __net_init ftun_proc_init(struct net *net)
 {
-#ifdef CONFIG_PROC_FS
-	ftun_statistics = alloc_percpu(struct linux_ftun_mib);
-	if (!ftun_statistics)
+	struct ftun_net *fn = ftun_pernet(net);
+
+	fn->stats = alloc_percpu(struct linux_ftun_mib);
+	if (!fn->stats)
 		return -ENOMEM;
-
-	if (!proc_create_net_single("ftun_stat", 0444, net->proc_net,
-				    ftun_statistics_seq_show, NULL))
-		goto err_free_stats;
-#endif /* CONFIG_PROC_FS */
-
+#ifdef CONFIG_PROC_FS
+	fn->entry = proc_create_net_single("ftun_stat", 0444, net->proc_net,
+					   ftun_statistics_seq_show, NULL);
+	if (!fn->entry) {
+		free_percpu(fn->stats);
+		fn->stats = NULL;
+		return -ENOMEM;
+	}
+#endif
 	return 0;
-
-err_free_stats:
-	free_percpu(ftun_statistics);
-	return -ENOMEM;
 }
 
 void __net_exit ftun_proc_fini(struct net *net)
 {
-	remove_proc_entry("ftun_stat", net->proc_net);
-	free_percpu(ftun_statistics);
+	struct ftun_net *fn = ftun_pernet(net);
+
+#ifdef CONFIG_PROC_FS
+	/* Drain this namespace's active readers before freeing its counters. */
+	proc_remove(fn->entry);
+	fn->entry = NULL;
+#endif
+	free_percpu(fn->stats);
+	fn->stats = NULL;
 }

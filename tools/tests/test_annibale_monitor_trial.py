@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
 from pathlib import Path
+import struct
 import sys
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import annibale_monitor_inputs as probe
 import qualify_annibale_monitors as monitors
 from prepare_annibale_oss_policy import MONITOR_CONFIG, PROFILE, check_monitor_config, check_monitor_plan
 
@@ -128,10 +130,18 @@ class MonitorTrialTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'monitor dependencies'):
                 check_monitor_plan({**entries, name: {**entries[name], 'depends': ['mist']}}, owners, set())
 
+    @staticmethod
+    def make_plan():
+        boot = ['qcom_cpucp', 'qcom_scmi_vendor', 'qcom_scmi_client', 'cpu_phys_log_map',
+                'qcom_llcc_pmu', 'qcom_pmu_lib', 'cmd_db', 'qcom_rpmh', 'dcvs_fp',
+                'qcom_dcvs', 'sched_walt']
+        parts = {'vendor_dlkm': list(monitors.MONITORS), 'vendor_boot': boot, 'system_dlkm': []}
+        edges = [{'before': a, 'after': b, 'kind': kind} for a, b, kind in probe.PROBE_EDGES]
+        return {'partitions': parts, 'roots': list(monitors.MONITORS), 'ordering_edges': edges}
+
     def test_normal_monitor_plan_requires_unique_terminal_nodes(self):
-        parts = {'vendor_dlkm': list(monitors.MONITORS), 'vendor_boot': sorted(
-            {p for providers in monitors.MONITORS.values() for p in providers}), 'system_dlkm': []}
-        plan = {'partitions': parts, 'roots': list(monitors.MONITORS), 'ordering_edges': []}
+        plan = self.make_plan()
+        parts = plan['partitions']
         monitors.check_graph(plan)
         with self.assertRaisesRegex(ValueError, 'missing'):
             monitors.check_graph({**plan, 'roots': []})
@@ -142,3 +152,60 @@ class MonitorTrialTests(unittest.TestCase):
         for name in monitors.MONITORS:
             with self.assertRaisesRegex(ValueError, 'duplicated'):
                 monitors.check_graph({**plan, 'partitions': {**parts, 'system_dlkm': [name]}})
+
+    def test_probe_requires_early_indirect_suppliers_and_scmi_softdeps(self):
+        plan = self.make_plan()
+        edges = plan['ordering_edges']
+        self.assertIn({'before': 'qcom_scmi_vendor', 'after': 'qcom_scmi_client',
+                       'kind': 'soft-pre'}, edges)
+        for edge in edges:
+            bad = [e for e in edges if e != edge]
+            with self.assertRaisesRegex(ValueError, 'probe supplier'):
+                monitors.check_graph({**plan, 'ordering_edges': bad})
+        boot = plan['partitions']['vendor_boot']
+        boot.remove('qcom_llcc_pmu')
+        boot.append('qcom_llcc_pmu')
+        with self.assertRaisesRegex(ValueError, 'misordered'):
+            monitors.check_graph(plan)
+
+    def test_probe_requires_amu_pmuv3_and_debugfs(self):
+        flags = ('ARM64_AMU_EXTN', 'ARM_PMU', 'ARM_PMUV3', 'PERF_EVENTS', 'DEBUG_FS')
+        config = '\n'.join('CONFIG_' + name + '=y' for name in flags)
+        probe.check_probe_config(config)
+        for name in flags:
+            with self.assertRaisesRegex(ValueError, 'probe configuration'):
+                probe.check_probe_config(config.replace(name + '=y', name + '=m'))
+
+    def test_reject_new_callback_parameters_even_without_parmtype(self):
+        name = 'bwmon'
+        info = {'name': [name], 'vermagic': ['test'], 'depends': ['sched-walt,qcom-dcvs']}
+        result = (info, dict.fromkeys(monitors.IMPORTS[name]))
+        parts = {'.rodata': b'qcom,bwmon4\0', '__param': bytes(40)}
+        with patch.object(monitors, 'module_info', return_value=result), patch.object(
+                monitors, 'sections', return_value=parts):
+            with self.assertRaisesRegex(ValueError, 'module parameters'):
+                monitors.check_monitor_elf(name, Path('bwmon.ko'), 'test')
+
+    def test_validate_pmu_supplier_compatibility_and_mappings(self):
+        tbl = (17, 255, 1, 0, 23, 255, 255, 4, 4096, 255, 255, 8, 8, 255, 2, 2)
+        tree = {
+            '/soc': {'interrupt-parent': struct.pack('>I', 9)},
+            probe.CPU: {'compatible': b'arm,armv8-pmuv3\0', 'interrupts': struct.pack('>3I', 1, 7, 4)},
+            probe.LLCC: {'compatible': b'qcom,llcc-pmu-ver2\0', 'reg-names': b'lagg-base\0',
+                         'reg': struct.pack('>2I', 0x24095000, 0x300),
+                         'qcom,idx-tbl': struct.pack('>8I', 2, 3, 4, 5, 6, 7, 0, 1)},
+            probe.PMU: {'compatible': b'qcom,pmu\0', 'qcom,long-counter': b'',
+                        'qcom,pmu-events-tbl': struct.pack('>16I', *tbl)},
+        }
+
+        def active(nodes, path):
+            return nodes[path].get('status') != b'disabled\0'
+
+        probe.check_pmu(tree, active)
+        self.assertEqual(probe.check_pmu_cases(tree, active), 12)
+        probe.check_pmu(tree, active)
+        with self.assertRaisesRegex(ValueError, 'ambiguous PMU'):
+            probe.check_pmu({**tree, '/soc/llcc2': tree[probe.LLCC]}, active)
+        with self.assertRaisesRegex(ValueError, 'interrupt routing'):
+            bad = {**tree[probe.CPU], 'interrupt-parent': bytes(4)}
+            probe.check_pmu({**tree, probe.CPU: bad}, active)

@@ -26,9 +26,9 @@ static struct ddr_freq_residency prev[20];
 static int prev_count;
 static u32 mhz;
 static unsigned long valid_until;
-static int dflt_latency_enable, dflt_bwmon_enable;
+static int dflt_latency_requested, dflt_latency_enable, dflt_bwmon_enable;
 static unsigned int gflt_enable, gflt_wait_threshold = 10;
-module_param(dflt_latency_enable, int, 0400);
+module_param_named(dflt_latency_enable, dflt_latency_requested, int, 0400);
 module_param(dflt_bwmon_enable, int, 0400);
 module_param(gflt_enable, uint, 0400);
 module_param(gflt_wait_threshold, uint, 0400);
@@ -49,7 +49,7 @@ EXPORT_SYMBOL_GPL(mi_dflt_get_latency_enable);
 
 int mi_dflt_get_latency_enable_from_user(void)
 {
-	return mi_dflt_get_latency_enable();
+	return dflt_latency_requested;
 }
 EXPORT_SYMBOL_GPL(mi_dflt_get_latency_enable_from_user);
 
@@ -301,8 +301,10 @@ static int show(struct seq_file *m, void *unused)
 
 static int __init mist_init(void)
 {
-	if (gflt_wait_threshold > 100)
+	if (gflt_wait_threshold > 100 || (unsigned int)dflt_latency_requested > 1 ||
+	    (unsigned int)dflt_bwmon_enable > 1 || gflt_enable > 1)
 		return -EINVAL;
+	dflt_latency_enable = dflt_latency_requested;
 	entry = proc_create_single("mist_sample", 0400, NULL, show);
 	return entry ? 0 : -ENOMEM;
 }

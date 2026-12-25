@@ -764,99 +764,6 @@ static void tls_update(struct sock *sk, struct proto *p,
 	}
 }
 
-// static u16 tls_user_config(struct tls_context *ctx, bool tx)
-// {
-// 	u16 config = tx ? ctx->tx_conf : ctx->rx_conf;
-
-// 	switch (config) {
-// 	case TLS_BASE:
-// 		return TLS_CONF_BASE;
-// 	case TLS_SW:
-// 		return TLS_CONF_SW;
-// 	case TLS_HW:
-// 		return TLS_CONF_HW;
-// 	case TLS_HW_RECORD:
-// 		return TLS_CONF_HW_RECORD;
-// 	}
-// 	return 0;
-// }
-
-static int tls_get_info(struct sock *sk, struct sk_buff *skb)
-{
-	return 0; // TODO
-// 	u16 version, cipher_type;
-// 	struct tls_context *ctx;
-// 	struct nlattr *start;
-// 	int err;
-
-// 	start = nla_nest_start_noflag(skb, INET_ULP_INFO_TLS);
-// 	if (!start)
-// 		return -EMSGSIZE;
-
-// 	rcu_read_lock();
-// 	ctx = rcu_dereference(inet_csk(sk)->icsk_ulp_data);
-// 	if (!ctx) {
-// 		err = 0;
-// 		goto nla_failure;
-// 	}
-// 	version = ctx->prot_info.version;
-// 	if (version) {
-// 		err = nla_put_u16(skb, TLS_INFO_VERSION, version);
-// 		if (err)
-// 			goto nla_failure;
-// 	}
-// 	cipher_type = ctx->prot_info.cipher_type;
-// 	if (cipher_type) {
-// 		err = nla_put_u16(skb, TLS_INFO_CIPHER, cipher_type);
-// 		if (err)
-// 			goto nla_failure;
-// 	}
-// 	err = nla_put_u16(skb, TLS_INFO_TXCONF, tls_user_config(ctx, true));
-// 	if (err)
-// 		goto nla_failure;
-
-// 	err = nla_put_u16(skb, TLS_INFO_RXCONF, tls_user_config(ctx, false));
-// 	if (err)
-// 		goto nla_failure;
-
-// 	if (ctx->tx_conf == TLS_HW && ctx->zerocopy_sendfile) {
-// 		err = nla_put_flag(skb, TLS_INFO_ZC_RO_TX);
-// 		if (err)
-// 			goto nla_failure;
-// 	}
-// 	if (ctx->rx_no_pad) {
-// 		err = nla_put_flag(skb, TLS_INFO_RX_NO_PAD);
-// 		if (err)
-// 			goto nla_failure;
-// 	}
-
-// 	rcu_read_unlock();
-// 	nla_nest_end(skb, start);
-// 	return 0;
-
-// nla_failure:
-// 	rcu_read_unlock();
-// 	nla_nest_cancel(skb, start);
-// 	return err;
-}
-
-static size_t tls_get_info_size(const struct sock *sk)
-{
-	return 0; // TODO
-	// size_t size = 0;
-
-	// size += nla_total_size(0) +		/* INET_ULP_INFO_TLS */
-	// 	nla_total_size(sizeof(u16)) +	/* TLS_INFO_VERSION */
-	// 	nla_total_size(sizeof(u16)) +	/* TLS_INFO_CIPHER */
-	// 	nla_total_size(sizeof(u16)) +	/* TLS_INFO_RXCONF */
-	// 	nla_total_size(sizeof(u16)) +	/* TLS_INFO_TXCONF */
-	// 	nla_total_size(0) +		/* TLS_INFO_ZC_RO_TX */
-	// 	nla_total_size(0) +		/* TLS_INFO_RX_NO_PAD */
-	// 	0;
-
-	// return size;
-}
-
 static int __net_init tls_init_net(struct net *net)
 {
 	return ftun_proc_init(net);
@@ -867,7 +774,11 @@ static void __net_exit tls_exit_net(struct net *net)
 	ftun_proc_fini(net);
 }
 
+unsigned int ftun_net_id;
+
 static struct pernet_operations tls_proc_ops = {
+	.id = &ftun_net_id,
+	.size = sizeof(struct ftun_net),
 	.init = tls_init_net,
 	.exit = tls_exit_net,
 };
@@ -877,8 +788,6 @@ static struct tcp_ulp_ops tcp_tls_ulp_ops __read_mostly = {
 	.owner			= THIS_MODULE,
 	.init			= tls_init,
 	.update			= tls_update,
-	.get_info		= tls_get_info,
-	.get_info_size		= tls_get_info_size,
 };
 
 static int __init tls_register(void)

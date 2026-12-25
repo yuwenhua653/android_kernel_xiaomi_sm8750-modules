@@ -116,7 +116,14 @@ int main(void)
 	assert(invalidated == 1 && lookups == 1);
 	fail_alloc = 1;
 	remember(NULL, &m, &f, true);
-	assert(saved == 4);
+	assert(saved == 4 && skipped == 1);
+	fail_alloc = 0;
+	remember(NULL, &m, &f, true);
+	busy = 1;
+	failed(NULL, &m, &f, true);
+	busy = 0;
+	lookup(NULL, &m, &f);
+	assert(lookups == 1 && skipped_failures == 1 && epoch == 1);
 	fail_alloc = 0;
 	for (i = 0; i < 512; i++) {
 		f.index = i;

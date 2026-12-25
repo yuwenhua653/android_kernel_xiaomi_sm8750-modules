@@ -9,6 +9,7 @@ import struct
 import sys
 import tempfile
 
+from annibale_monitor_inputs import check_pmu, check_pmu_cases, check_probe_config, check_probe_order
 from annibale_native_dt import read_profile
 from annibale_vendor_coverage import REFERENCE, verify_inventory
 from audit_annibale_oss_stage import verify_files
@@ -86,10 +87,12 @@ def check_trees(root):
                 check_inventory(tree)
                 check_cpuss(tree.nodes, active)
                 check_dcvs(tree)
+                check_pmu(tree.nodes, active)
+                negatives += check_pmu_cases(tree.nodes, active)
                 negatives += check_cpuss_cases(tree.nodes, active) + check_dcvs_cases(tree)
                 checked.append((family, mode, name))
     require(len(set(checked)) == len(checked) == 32, 'incomplete monitor DT matrix')
-    require(negatives >= 16 * len(checked), 'incomplete monitor negative cases')
+    require(negatives >= 28 * len(checked), 'incomplete monitor negative cases')
     return {'merged_trees': len(checked), 'rejected_mutations': negatives}
 
 
@@ -101,6 +104,9 @@ def check_monitor_elf(name, path, magic):
             and sorted(deps) == sorted(MONITORS[name]) and info.get('softdep', []) == soft
             and IMPORTS[name] <= imports.keys(), 'wrong monitor interfaces: ' + name)
     parts = sections(path)
+    # Callback parameters can exist without a parmtype entry.
+    require(not parts.get('__param') and not info.get('parmtype'),
+            'unexpected monitor module parameters: ' + name)
     # The three drivers use OF match tables without MODULE_DEVICE_TABLE.
     require(MATCHES[name] <= set(parts.get('.rodata', b'').split(b'\0')),
             'missing linked monitor compatible: ' + name)
@@ -135,12 +141,15 @@ def check_graph(plan):
     # No prior consumer may start relying on a newly selected monitor.
     require(not any(e['before'] in MONITORS for e in plan['ordering_edges']),
             'unexpected consumer of a monitor')
+    check_probe_order(plan)
 
 
 def trial(root, kout, external, verification, builtins, depmod, strip, family, os4):
     path = root / 'Documentation/xiaomi' / f'annibale-spu-{family}-partitions.json'
     policy = extend(json.loads(path.read_bytes()), os4_services=os4)
-    check_monitor_config(policy, (kout / '.config').read_text())
+    config = (kout / '.config').read_text()
+    check_monitor_config(policy, config)
+    check_probe_config(config)
     plan = resolve(verification, policy, builtins)
     check_graph(plan)
     with tempfile.TemporaryDirectory(prefix='annibale-monitors-') as td:

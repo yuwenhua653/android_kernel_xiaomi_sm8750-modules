@@ -40,8 +40,8 @@
 #include <linux/skmsg.h>
 #include "ftun_internal.h"
 #include <net/tls_prot.h>
+#include <net/netns/generic.h>
 
-#ifdef CONFIG_PROC_FS
 enum {
   LINUX_MIB_FTUNNUM = 0,
   LINUX_MIB_FTUNCURRTXSW,
@@ -59,15 +59,27 @@ struct linux_ftun_mib {
 	unsigned long	mibs[LINUX_MIB_FTUNMAX];
 };
 
-extern struct linux_ftun_mib *ftun_statistics;
+/* Each netns owns its counters. The pernet framework allocates and frees
+ * this container, while ftun_proc_init/fini own the per-CPU allocation.
+ */
+struct ftun_net {
+	struct linux_ftun_mib __percpu *stats;
+#ifdef CONFIG_PROC_FS
+	struct proc_dir_entry *entry;
+#endif
+};
 
-#define FTUN_INC_STATS(net, field)				\
-			this_cpu_inc(ftun_statistics->mibs[field])
+extern unsigned int ftun_net_id;
 
-#define FTUN_DEC_STATS(net, field)				\
-			this_cpu_dec(ftun_statistics->mibs[field])
+static inline struct ftun_net *ftun_pernet(const struct net *net)
+{
+	return net_generic(net, ftun_net_id);
+}
 
-#endif /* CONFIG_PROC_FS */
+#define FTUN_INC_STATS(net, field) \
+	this_cpu_inc(ftun_pernet(net)->stats->mibs[field])
+#define FTUN_DEC_STATS(net, field) \
+	this_cpu_dec(ftun_pernet(net)->stats->mibs[field])
 
 #define TLS_PAGE_ORDER	(min_t(unsigned int, PAGE_ALLOC_COSTLY_ORDER,	\
 			       TLS_MAX_PAYLOAD_SIZE >> PAGE_SHIFT))

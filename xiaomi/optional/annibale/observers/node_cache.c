@@ -21,6 +21,7 @@ struct sample {
 	pgoff_t index;
 	unsigned long handle;
 	int len;
+	long long epoch;
 };
 
 static struct sample cache[128];
@@ -28,6 +29,7 @@ static struct zs_pool *pool;
 static atomic_t busy = ATOMIC_INIT(0);
 static char *scratch, *compressed, *previous;
 static struct proc_dir_entry *entry;
+static atomic64_t epoch, skipped, skipped_failures;
 static atomic64_t saved, lookups, identical, changed, errors, invalidated;
 static bool shadow;
 module_param(shadow, bool, 0400);
@@ -53,7 +55,8 @@ static struct sample *acquire(struct address_space *map, pgoff_t index)
 
 static bool matches(struct sample *s, struct address_space *map, pgoff_t index)
 {
-	return s->handle && s->index == index && s->dev == map->host->i_sb->s_dev;
+	return s->handle && s->epoch == atomic64_read(&epoch) &&
+	       s->index == index && s->dev == map->host->i_sb->s_dev;
 }
 
 static void discard(struct sample *s)
@@ -75,14 +78,18 @@ static void remember(void *ctx, struct address_space *map, struct folio *f,
 	struct sample *s;
 	void *p, *data;
 	unsigned long handle;
+	long long generation;
 	int len;
 
 	if (!reclaimed || !is_node(map, f) || !folio_test_locked(f) ||
 	    !folio_test_uptodate(f) || folio_test_dirty(f) || folio_test_writeback(f))
 		return;
+	generation = atomic64_read(&epoch);
 	s = acquire(map, f->index);
-	if (!s)
+	if (!s) {
+		atomic64_inc(&skipped);
 		return;
+	}
 	data = kmap_local_folio(f, 0);
 	if (matches(s, map, f->index)) {
 		p = zs_map_object(pool, s->handle, ZS_MM_RO);
@@ -107,7 +114,7 @@ static void remember(void *ctx, struct address_space *map, struct folio *f,
 	p = zs_map_object(pool, handle, ZS_MM_WO);
 	memcpy(p, compressed, len);
 	zs_unmap_object(pool, handle);
-	*s = (struct sample){ map->host->i_sb->s_dev, f->index, handle, len };
+	*s = (struct sample){ map->host->i_sb->s_dev, f->index, handle, len, generation };
 	atomic64_inc(&saved);
 out:
 	memzero_explicit(compressed, PAGE_SIZE / 2);
@@ -122,8 +129,12 @@ static void failed(void *ctx, struct address_space *map, struct folio *f,
 	if (!reclaimed || !is_node(map, f))
 		return;
 	s = acquire(map, f->index);
-	if (!s)
+	if (!s) {
+		/* Invalidate in-flight snapshots too. Never block reclaim. */
+		atomic64_inc(&epoch);
+		atomic64_inc(&skipped_failures);
 		return;
+	}
 	if (matches(s, map, f->index)) {
 		discard(s);
 		atomic64_inc(&invalidated);
@@ -149,7 +160,9 @@ static void lookup(void *ctx, struct address_space *map, struct folio *f)
 
 static int show(struct seq_file *m, void *unused)
 {
-	seq_printf(m, "saved %lld\ntag_matches %lld\ninvalidated %lld\n",
+	seq_printf(m, "busy_skips %lld\nfailed_skips %lld\n",
+		   atomic64_read(&skipped), atomic64_read(&skipped_failures));
+	seq_printf(m, "snapshots %lld\ntag_matches %lld\ninvalidated %lld\n",
 		   atomic64_read(&saved), atomic64_read(&lookups), atomic64_read(&invalidated));
 	seq_printf(m, "identical %lld\nchanged %lld\ndecode_errors %lld\npages %lu\n",
 		   atomic64_read(&identical), atomic64_read(&changed),

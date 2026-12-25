@@ -69,6 +69,16 @@ MONITOR_CONFIG = (
     'QTI_QCOM_SCMI_CLIENT', 'QTI_SCMI_VENDOR_PROTOCOL',
 )
 BOARD_LATE = {
+    'xhci_sideband': 'Secondary xHCI interrupter support for USB audio offload.',
+    'snd_usb_audio_qmi': 'USB audio stream 11 and interrupter 2 on the apps SMMU.',
+    'qti_glink_adc': 'Two GLINK SMB clients with three ADC channels each.',
+    'hwmon': 'Hardware monitoring core for PMD802x display current reporting.',
+    'qti_amoled_ecm': 'PMD802x display current monitor with three PMK8550 SDAMs.',
+    'leds_qcom_lpg': 'PMK8550 and PM8550 PWM providers including LPG and LUT memory.',
+    'qcom_rng': 'Qualcomm TRNG registered by the standard Linux driver.',
+    'hdmi_dlkm': 'External display audio receive codec under msm-ext-disp.',
+    'smp2p_sleepstate': 'SMP2P sleep state notification from the ADSP.',
+    'qsee_ipc_irq_bridge': 'SPSS event ports and restart notifications.',
     'qcom_cpuss_sleep_stats_v4': 'The sole active CPUSS statistics window uses the v4 counter map.',
     'memlat': 'Three Sun memory latency groups consume the CPU PMU and DCVS providers.',
     'bwmon': 'Two enabled Sun bandwidth monitors share an IRQ and vote through DCVS.',
@@ -85,6 +95,11 @@ BOARD_LATE = {
     'qti_userspace_cdev': 'The display-fps cooling maps use the userspace cooling device.',
 }
 BOARD_IMPORTS = {
+    'snd_usb_audio_qmi': ('qmi_helpers', 'qcom_ipc_logging', 'xhci_sideband'),
+    'qti_glink_adc': ('qti_pmic_glink',),
+    'qti_amoled_ecm': ('hwmon', 'panel_event_notifier'),
+    'hdmi_dlkm': ('msm_ext_display',),
+    'qsee_ipc_irq_bridge': ('qcom_ipc_logging', 'rproc_qcom_common'),
     **MONITORS,
     'qti_qmi_sensor_v2': ('qmi_helpers',),
     'qti_qmi_cdev': ('qmi_helpers',),
@@ -96,7 +111,11 @@ BOARD_IMPORTS = {
 }
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
         'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES + tuple(BOARD_LATE)
-BOARD_COMPATIBLES = {'bcl_soc': 'qcom,msm-bcl-soc',
+BOARD_COMPATIBLES = {'snd_usb_audio_qmi': 'qcom,usb-audio-qmi-dev',
+                     'qti_glink_adc': 'qcom,glink-adc', 'qcom_rng': 'qcom,trng',
+                     'hdmi_dlkm': 'qcom,msm-ext-disp-audio-codec-rx',
+                     'leds_qcom_lpg': 'qcom,pmk8550-pwm',
+                     'bcl_soc': 'qcom,msm-bcl-soc',
                      'qcom_pon': 'qcom,pm8998-pon', 'smp2p': 'qcom,smp2p',
                      'cdsprm': 'qcom,msm-cdsprm-rpmsg', 'ir_spi': 'ir-spi',
                      'xiaomi_wifi_gpio': 'xiaomi,xiaomi-wifi',
@@ -106,6 +125,12 @@ BOARD_COMPATIBLES = {'bcl_soc': 'qcom,msm-bcl-soc',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
 SUPPLIERS = {
+    'qsee_ipc_irq_bridge': ('qcom_spss', 'Bind the event bridge after its remote processor.'),
+    'smp2p_sleepstate': ('smp2p', 'SMP2P must publish its incoming IRQ and SMEM state.'),
+    'snd_usb_audio_qmi': ('arm_smmu', 'The offload context attaches to the apps SMMU.'),
+    'dwc3_msm': ('snd_usb_audio_qmi', 'Register the offload callbacks before host enumeration.'),
+    'qti_amoled_ecm': ('nvmem_qcom_spmi_sdam', 'SDAM 0x7c, 0x7d and 0x98 precede ECM.'),
+    'leds_qcom_lpg': ('nvmem_qcom_spmi_sdam', 'LPG and LUT memory use SDAM 0x84 and 0x85.'),
     'mi_memory': ('ufs_qcom', 'Read standard UFS descriptors from the bound Qualcomm host.'),
     'bcl_soc': ('mca_business_battery_comp', 'Sample the MCA battery after its supply driver registers.'),
     'qti_qmi_sensor_v2': ('qrtr_smd', 'The modem sensor service is on the IPCRTR transport.'),
@@ -276,6 +301,9 @@ def check_board_alias(policy, name, aliases):
         if 'rpmsg:IPCRTR' not in aliases:
             raise ValueError('qrtr_smd: staged ELF lacks RPMsg IPCRTR alias')
         return 'rpmsg:IPCRTR'
+    if policy.get('oss_profile') == PROFILE and name == 'leds_qcom_lpg':
+        if 'of:N*T*Cqcom,pm8350c-pwm' not in aliases:
+            raise ValueError('leds_qcom_lpg: missing second PWM provider')
     if policy.get('oss_profile') == PROFILE and name in BOARD_COMPATIBLES:
         alias = 'of:N*T*C' + BOARD_COMPATIBLES[name]
         if alias not in aliases:

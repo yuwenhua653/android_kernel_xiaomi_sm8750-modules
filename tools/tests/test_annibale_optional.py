@@ -69,4 +69,4 @@ class Optional(unittest.TestCase):
                               r'\s+err_pernet:\s+unregister_pernet_subsys')
         tango = (SRC / 'tango/tango32.c').read_text()
         self.assertIn('.mode = 0600', tango)
-        self.assertLess(tango.index('security_file_ioctl('), tango.index('->compat_ioctl('))
+        self.assertLess(tango.index('security_file_ioctl_compat('), tango.index('->compat_ioctl('))

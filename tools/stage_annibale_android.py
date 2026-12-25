@@ -145,6 +145,15 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
     check_monitor_config(policy, config)
     plan = resolve(verification, policy,
                    {module_name(Path(n).stem) for n in builtin.read_text().splitlines()})
+    if policy.get('oss_profile') == PROFILE:
+        from annibale_monitor_inputs import check_probe_config, check_probe_order
+        from annibale_peripherals import check_peripheral_plan
+        check_probe_config(config)
+        check_probe_order(plan)
+        from annibale_ipc import check_ipc_order
+        check_ipc_order([n for part in ('vendor_boot', 'system_dlkm', 'vendor_dlkm')
+                         for n in plan['partitions'][part]])
+        check_peripheral_plan(config, plan, verification)
     if plan.get('audio_variant') not in ('tfa', 'sia'):
         raise ValueError('explicit audio family required')
     if output.exists() or output.is_symlink():

@@ -239,25 +239,19 @@ static long tango32_compat_ioctl(struct tango32_compat_ioctl __user *argp)
 	 */
 	set_32bit(true);
 
-	retval = security_file_ioctl(f.file, args.cmd, args.arg);
+	/* Match the kernel compat ioctl path. SELinux normalizes 32-bit
+	 * filesystem commands before calling its ordinary ioctl check.
+	 */
+	retval = security_file_ioctl_compat(f.file, args.cmd, args.arg);
 	if (retval)
 		goto out;
 
-	retval = -ENOIOCTLCMD;
-	if (f.file->f_op->compat_ioctl)
+	retval = -ENOTTY;
+	if (f.file->f_op->compat_ioctl) {
 		retval = f.file->f_op->compat_ioctl(f.file, args.cmd, args.arg);
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)
-#warning "Support for kernels before v5.6 is experimental"
-	/*
-	 * Older kernels don't provide compat_ioctl on all devices, so as a
-	 * workaround we pass the ioctls through unmodified if compat_ioctl is
-	 * not provided. This should work for most ioctls.
-	 */
-	else
-		retval = f.file->f_op->unlocked_ioctl(f.file, args.cmd,
-						      args.arg);
-#endif
+		if (retval == -ENOIOCTLCMD)
+			retval = -ENOTTY;
+	}
 
 out:
 	set_32bit(false);
@@ -421,7 +415,7 @@ static struct fd my_fdget_pos(unsigned int fd)
 {
 	struct fd f = fdget(fd);
 	if (f.file && (f.file->f_mode & FMODE_ATOMIC_POS)) {
-		if (file_count(f.file) > 1) {
+		if (file_count(f.file) > 1 || f.file->f_op->iterate_shared) {
 			f.flags |= FDPUT_POS_UNLOCK;
 			mutex_lock(&f.file->f_pos_lock);
 		}

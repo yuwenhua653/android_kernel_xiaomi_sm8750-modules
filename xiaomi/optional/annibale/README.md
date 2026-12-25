@@ -10,10 +10,13 @@ matching dependencies do not qualify an OEM interface or userspace policy.
 * [ftun](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/0b426219a9a24b56c1593ebc84edb8a3f3b897b0/xiaomi-modules/mi_net/ftun)
   is the software File Tunnel ULP. Keep the kernel AEAD implementation, reject
   failed TCP ULP registration and unwind per-network and stream resources.
-  Userspace negotiation, transfer and teardown have not been exercised.
+  Counters are now per network namespace. Failed creation and independent
+  cleanup are exercised in the host fixture. No empty TCP diagnostics callbacks
+  are registered. Userspace negotiation and transfers require a live peer.
 * [tango32](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/0b426219a9a24b56c1593ebc84edb8a3f3b897b0/xring-modules/drivers/tango)
   provides the translator API including compat ioctl dispatch with the LSM
-  check, getdents, lseek, robust list and layout calls. Default node mode is
+  check from the compat ioctl path, getdents, lseek, robust list and layout
+  calls. Directory position serialization follows the target kernel. Default node mode is
   0600. There is no SELinux, ueventd or userspace integration in this change.
   The translator and its ABI version still need a real system test.
 

@@ -36,8 +36,10 @@ static inline u64 calibrated(struct gflt_load_info v, u32 threshold)
 	if (!v.total_time || !v.ram_time || v.ram_wait > v.ram_time ||
 	    v.busy_time > v.total_time || v.busy_time <= v.ram_wait || threshold >= 100)
 		return 0;
-	if (v.ram_wait <= v.ram_time / 100 * threshold +
-	    (v.ram_time % 100) * threshold / 100)
+	/* Preserve floor(wait * 100 / time) > threshold without overflow. */
+	threshold++;
+	if (v.ram_wait < v.ram_time / 100 * threshold +
+	    ((v.ram_time % 100) * threshold + 99) / 100)
 		return 0;
 	return v.busy_time - v.ram_wait;
 }

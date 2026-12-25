@@ -243,6 +243,9 @@ def main():
     args = ap.parse_args()
     sys.path.insert(0, str(args.devicetrees / 'tools'))
     from annibale_fdt import Fdt, cells
+    from annibale_ipc import inspect_ipc, check_ipc_rejections
+    from annibale_peripherals import check_peripherals, negative_checks
+    from annibale_monitor_inputs import check_pmu, check_pmu_cases
     report = json.loads((args.dt_images / 'validation.json').read_text())
     results = {}
     for family in ('tfa', 'sia'):
@@ -258,6 +261,12 @@ def main():
                 result['charging_devices'] = inspect_charger(tree, cells)
                 result['board_services'] = inspect_board_services(tree, cells)
                 result['qmi_thermal'] = inspect_qmi_thermal(tree, cells)
+                result['ipc'] = inspect_ipc(tree, cells)
+                result['ipc_rejections'] = check_ipc_rejections(tree, cells)
+                result['peripherals'] = check_peripherals(tree.nodes, enabled)
+                result['peripheral_rejections'] = negative_checks(tree.nodes, enabled)
+                check_pmu(tree.nodes, enabled)
+                result['pmu_rejections'] = check_pmu_cases(tree.nodes, enabled)
                 result['sha256'] = actual_hash
                 results[str(path.relative_to(args.dt_images))] = result
     args.report.write_text(json.dumps({'status': 'power_dt_passed', 'hardware_verified': False, 'dtbs': results}, indent=2) + '\n')

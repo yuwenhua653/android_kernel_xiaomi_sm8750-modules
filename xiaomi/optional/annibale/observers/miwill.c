@@ -39,7 +39,12 @@ static int receive(struct sk_buff *skb, struct net_device *lower,
 	unsigned long now = jiffies;
 	bool accept;
 	u16 id;
+	unsigned int len;
+	int ret;
 
+	skb = skb_share_check(skb, GFP_ATOMIC);
+	if (!skb)
+		return NET_RX_DROP;
 	if (!netif_running(dev) || !pskb_may_pull(skb, EXTRA) ||
 	    skb_headroom(skb) < ETH_HLEN || skb_mac_header(skb) != skb->data - ETH_HLEN ||
 	    skb->data[0] != 0x11 || skb->data[1] ||
@@ -47,9 +52,6 @@ static int receive(struct sk_buff *skb, struct net_device *lower,
 	    memcmp(skb->data + 4, dev->dev_addr + 4, 2) ||
 	    get_unaligned_be16(skb->data + 6) == MIWILL_PROTO)
 		goto drop;
-	skb = skb_share_check(skb, GFP_ATOMIC);
-	if (!skb)
-		return NET_RX_DROP;
 	if (skb_cow_head(skb, ETH_HLEN))
 		goto drop;
 	id = get_unaligned_be16(skb->data + 2);
@@ -69,8 +71,11 @@ static int receive(struct sk_buff *skb, struct net_device *lower,
 	skb->ip_summed = CHECKSUM_NONE;
 	skb->pkt_type = PACKET_HOST;
 	skb_clear_hash(skb);
-	dev_sw_netstats_rx_add(dev, skb->len - ETH_HLEN);
-	return dev_forward_skb(dev, skb);
+	len = skb->len - ETH_HLEN;
+	ret = dev_forward_skb(dev, skb);
+	if (ret == NET_RX_SUCCESS)
+		dev_sw_netstats_rx_add(dev, len);
+	return ret;
 drop:
 	kfree_skb(skb);
 	return NET_RX_DROP;
@@ -126,6 +131,31 @@ done:
 	return NETDEV_TX_OK;
 }
 
+/* All port changes and notification handlers run under RTNL. */
+static void refresh_carrier(struct net_device *dev, unsigned int mtu)
+{
+	struct miwill *mi = netdev_priv(dev);
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(mi->ports); i++) {
+		struct net_device *lower = rtnl_dereference(mi->ports[i].lower);
+
+		if (lower && netif_running(lower) && netif_carrier_ok(lower) &&
+		    lower->mtu >= mtu + EXTRA) {
+			netif_carrier_on(dev);
+			return;
+		}
+	}
+	netif_carrier_off(dev);
+}
+
+static int change_mtu(struct net_device *dev, int mtu)
+{
+	WRITE_ONCE(dev->mtu, mtu);
+	refresh_carrier(dev, mtu);
+	return 0;
+}
+
 static int attach(struct net_device *dev, struct net_device *lower,
 		  struct netlink_ext_ack *ack)
 {
@@ -148,7 +178,7 @@ static int attach(struct net_device *dev, struct net_device *lower,
 					       .dev = lower, .func = receive };
 		dev_add_pack(&p->tap);
 		rcu_assign_pointer(p->lower, lower);
-		netif_carrier_on(dev);
+		refresh_carrier(dev, dev->mtu);
 		return 0;
 	}
 	return -ENOSPC;
@@ -167,8 +197,7 @@ static int detach(struct net_device *dev, struct net_device *lower)
 		rcu_assign_pointer(p->lower, NULL);
 		dev_remove_pack(&p->tap);
 		netdev_upper_dev_unlink(lower, dev);
-		if (!rtnl_dereference(mi->ports[i ^ 1].lower))
-			netif_carrier_off(dev);
+		refresh_carrier(dev, dev->mtu);
 		return 0;
 	}
 	return -ENOENT;
@@ -191,16 +220,27 @@ static int notify(struct notifier_block *nb, unsigned long event, void *data)
 {
 	struct net_device *lower = netdev_notifier_info_to_dev(data), *dev;
 
-	if (event == NETDEV_UNREGISTER) {
+	switch (event) {
+	case NETDEV_UNREGISTER:
+	case NETDEV_CHANGE:
+	case NETDEV_UP:
+	case NETDEV_DOWN:
+	case NETDEV_CHANGEMTU:
 		dev = netdev_master_upper_dev_get(lower);
-		if (dev && dev->rtnl_link_ops == &link_ops)
+		if (!dev || dev->rtnl_link_ops != &link_ops)
+			break;
+		if (event == NETDEV_UNREGISTER)
 			detach(dev, lower);
+		else
+			refresh_carrier(dev, dev->mtu);
+		break;
 	}
 	return NOTIFY_DONE;
 }
 
 static struct notifier_block notifier = { .notifier_call = notify };
 static const struct net_device_ops ops = {
+	.ndo_change_mtu = change_mtu,
 	.ndo_add_slave = attach, .ndo_del_slave = detach, .ndo_uninit = uninit,
 	.ndo_start_xmit = transmit, .ndo_get_stats64 = dev_get_tstats64,
 };

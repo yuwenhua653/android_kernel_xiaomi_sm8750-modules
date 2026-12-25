@@ -46,7 +46,7 @@ FAN_GROUP = 'xiaomi/accessory/annibale'
 BUILD_ONLY = {'millet_oem_cgroup', 'perfmgr', 'mca_pwm_fan',
               'mi_perf_memory', 'rss_monitor', 'cpq', 'io_monitor', 'dump_binder'}
 # The trusted execution environment is built in a disposable, isolated tree.
-BUILD_ONLY.update({'mitee_dlkm', *(n for names in CANDIDATES.values() for n in names)})
+BUILD_ONLY.update({'glink_pkt', 'mitee_dlkm', *(n for names in CANDIDATES.values() for n in names)})
 SERVICE_DEPS = {
     'mi_power': ('qcom_stats',),
     'binder_gki': ('millet_core',),
@@ -144,7 +144,7 @@ SERVICE_IMPORTS = {
     'matt': ('minmax_running_max',),
     'miwill': ('rtnl_link_register', 'netdev_master_upper_dev_link', 'dev_add_pack',
                'dev_remove_pack', 'dev_forward_skb', 'rtnl_link_unregister'),
-    'tango32': ('misc_register', 'misc_deregister', 'security_file_ioctl', 'iterate_dir', 'vfs_llseek'),
+    'tango32': ('misc_register', 'misc_deregister', 'security_file_ioctl_compat', 'iterate_dir', 'vfs_llseek'),
     'ftun': ('tcp_register_ulp', 'tcp_unregister_ulp', 'crypto_aead_encrypt', 'crypto_aead_decrypt'),
     'mi_schedule': ('__tracepoint_sched_stat_runtime',),
     'metis': ('annibale_pkg_snapshot', 'freq_qos_add_request', 'freq_qos_remove_request'),
