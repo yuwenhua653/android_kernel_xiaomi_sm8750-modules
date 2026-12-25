@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Build a disposable MiTEE ABI probe. No loading, signing, staging or fetching.
+
+Supply the ported/mitee_dlkm directory from klarnet2009/dada-closed-modules
+at the revision below. Only the pinned top-level C sources and headers are
+read. Kbuild and the symbol providers come from this Annibale configuration.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from audit_annibale_stock import exports
+from verify_annibale_modules import module_info, verify
+
+REVISION = '3c6328d3485aa7a630fe39af99f5a7d3e6e4f58e'
+SOURCE_SHA256 = '9ea2726bd7b5f15af775dd07e5aa71c5b1cbe1bc7806f27a824f6bda2059506c'
+REF_SHA = {
+    'hyperos4': '47ea871b40128777a3a07f528028105bbb74dcb958144cca6ab52d6ff355d682',
+    'aosp': '7251b6aac7893b0106b8478967b9ed74edd6f0a1f0c4e2ae414ef6b1055a91df',
+}
+PROVIDERS = {'minidump', 'secure_buffer', 'gh_rm_drv', 'gh_msgq', 'qcom_scm'}
+EXPORTS = {'mitee_smc_notify_connect': 0xeb1d960e, 'mitee_smc_notify_signal': 0x85a30a9a,
+           'mitee_smc_notify_data': 0x09a8d585}
+
+
+def read_sources(root):
+    files = {}
+    for p in sorted(root.glob('*.[ch]')):
+        if p.is_symlink() or not p.is_file():
+            raise ValueError('only regular source files are accepted')
+        files[p.name] = p.read_bytes()
+    summary = ''.join(name + ' ' + hashlib.sha256(blob).hexdigest() + '\n'
+                      for name, blob in files.items())
+    if hashlib.sha256(summary.encode()).hexdigest() != SOURCE_SHA256:
+        raise ValueError('MiTEE source set differs from the reviewed snapshot')
+    return files
+
+
+def prepare(files, stage):
+    # Use the actual 6.6.144 bit operations. The two unused declarations are
+    # diagnostics/config dependent. Keep normal kernel warning policy intact.
+    changes = {
+        'mitee_memlog.c': ('#include "xm_compat_6657.h"\n', ''),
+        'call.c': ('static int metadata_to_msg_param(', 'static __maybe_unused int metadata_to_msg_param('),
+        'core.c': ('struct optee *optee = get_optee_drv_state();\n\tu32 cnt = 0;\n\tint ret;',
+                   'struct optee *optee = get_optee_drv_state();\n\tint ret;'),
+        'tui_shm.c': ('unsigned long size = vma->vm_end - vma->vm_start;',
+                      'unsigned long __maybe_unused size = vma->vm_end - vma->vm_start;'),
+    }
+    objects = []
+    for name, blob in files.items():
+        if name == 'xm_compat_6657.h':
+            continue
+        if name in changes:
+            old, new = changes[name]
+            if blob.count(old.encode()) != 1:
+                raise ValueError(f'unexpected source context: {name}')
+            blob = blob.replace(old.encode(), new.encode())
+        if name.endswith('.c'):
+            objects.append(name[:-2] + '.o')
+        (stage / name).write_bytes(blob)
+    (stage / 'Kbuild').write_text(
+        'ccflags-y += -I$(src) -DCONFIG_XRING_OPTEE_SHM_NUM_PRIV_PAGES=1 '
+        '-DCONFIG_XRING_OPTEE_BENCHMARK=1\nobj-m += mitee_dlkm.o\n'
+        'mitee_dlkm-y := ' + ' '.join(objects) + '\n')
+
+
+def validate_refs(args):
+    for name, expected in REF_SHA.items():
+        if hashlib.sha256(getattr(args, name).read_bytes()).hexdigest() != expected:
+            raise ValueError(f'wrong {name} MiTEE reference')
+
+
+def check_reference(path, imports):
+    info, required = module_info(path)
+    if (info['name'] != ['mitee_dlkm'] or len(required) != 187 or
+            exports(path) != EXPORTS or not required.items() <= imports.items()):
+        raise ValueError('MiTEE reference mismatch')
+    return {'matching_imports': len(required), 'matching_exports': len(EXPORTS),
+            'additional_imports': sorted(imports.keys() - required.keys())}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('source', 'kernel', 'kernel-out', 'hyperos4', 'aosp', 'report'):
+        parser.add_argument('--' + name, required=True, type=Path)
+    parser.add_argument('--jobs', type=int, choices=range(1, 10), default=2)
+    args = parser.parse_args()
+    for key in ('KBUILD_MODPOST_WARN', 'KBUILD_MODPOST_NOFINAL', 'KBUILD_EXTRA_SYMBOLS',
+                'KBUILD_MIXED_TREE', 'KBUILD_MODPOST_ALLOW_MISSING_NAMESPACE_IMPORTS'):
+        if os.environ.get(key):
+            parser.error('unset ' + key)
+    validate_refs(args)
+    files = read_sources(args.source)
+    out = args.kernel_out.resolve()
+    with tempfile.TemporaryDirectory(prefix='annibale-mitee-') as tmp:
+        stage = Path(tmp).resolve()
+        prepare(files, stage)
+        subprocess.run(['make', '-C', str(args.kernel.resolve()), f'O={out}', f'M={stage}',
+                        'ARCH=arm64', 'LLVM=1', 'HOSTCC=gcc', f'-j{args.jobs}', 'modules'], check=True)
+        result = verify(out, stage)
+        binary = stage / 'mitee_dlkm.ko'
+        item = result['modules']['mitee_dlkm']
+        if (result['external_module_count'] != 1 or item['path'] != str(binary) or
+                set(item['depends']) != PROVIDERS or exports(binary) != EXPORTS):
+            raise ValueError('unexpected MiTEE provider or export set')
+        _, imports = module_info(binary)
+        report = {'release': result['release'], 'revision': REVISION, 'source_sha256': SOURCE_SHA256,
+                  'scope': 'isolated compile and symbol comparison only', 'flash_ready': False,
+                  'hardware_verified': False, 'providers': sorted(PROVIDERS), 'imports': len(imports),
+                  'hyperos4': check_reference(args.hyperos4, imports),
+                  'aosp': check_reference(args.aosp, imports)}
+    with args.report.open('x') as f:
+        json.dump(report, f, sort_keys=True, indent=2)
+        f.write('\n')
+    print('Passed isolated MiTEE ABI checks. Temporary module removed.')
+
+
+if __name__ == '__main__':
+    main()

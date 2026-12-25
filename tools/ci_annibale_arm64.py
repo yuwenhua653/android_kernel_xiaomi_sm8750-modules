@@ -96,6 +96,11 @@ def main():
             raise ValueError("source pin mismatch: " + key)
     if modules != workspace / "sm8750-modules":
         raise ValueError("requires sibling sm8750, sm8750-modules and sm8750-devicetrees")
+    # Run the production C lifecycle and rollback harnesses before compiling.
+    tests = ("candidates", "diagnostics", "fan_review", "kgsl", "mi_perf_memory",
+             "miscore", "mitee", "rss_monitor")
+    run(["python3", "-B", "-m", "unittest", "-v",
+         *(f"tools/tests/test_annibale_{name}.py" for name in tests)], cwd=modules)
     out = workspace / "out"
     out.mkdir(exist_ok=False)
     toolroot = workspace / "pinned-tools"
@@ -137,7 +142,13 @@ def main():
     report = json.loads((stage / "verification.json").read_text())
     verify_oss_profile(out / "kernel", report)
     stock = json.loads((modules / "configs/annibale-os406-stock-module-names.json").read_text())
-    stock_coverage = coverage(stock, report)
+    from annibale_vendor_coverage import REFERENCE
+    inventory = json.loads((modules / "configs" / REFERENCE).read_text())
+    stock_coverage = coverage(stock, report, inventory)
+    vendor = stock_coverage["vendor_normal"]
+    print(f"Vendor gaps: {len(vendor['shared_missing'])} shared, "
+          f"{len(vendor['hyperos4_only_missing'])} HyperOS 4 only, "
+          f"{len(vendor['aosp_only_missing'])} AOSP reference only.", flush=True)
     coverage_path = out / "source-coverage.json"
     coverage_path.write_text(json.dumps(stock_coverage, indent=2) + "\n")
     if not stock_coverage["stock_unique_names"] or stock_coverage["invalid_source_files"]:

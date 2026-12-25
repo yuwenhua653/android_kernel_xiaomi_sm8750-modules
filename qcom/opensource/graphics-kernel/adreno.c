@@ -16,6 +16,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/pm_domain.h>
+#include <linux/rcupdate.h>
 #include <linux/reset.h>
 #include <linux/trace.h>
 #include <linux/units.h>
@@ -233,8 +234,13 @@ void adreno_touch_wake(struct kgsl_device *device)
 	if (device->pwrctrl.wake_on_touch)
 		return;
 
-	if (device->state == KGSL_STATE_SLUMBER)
+	/* Both the input handler and sysfs can race unbind. */
+	rcu_read_lock();
+	/* Pair with adreno_bind's publication of the notifier head. */
+	if (smp_load_acquire(&device->pdev_loaded) &&
+	    device->state == KGSL_STATE_SLUMBER)
 		schedule_work(&adreno_dev->input_work);
+	rcu_read_unlock();
 }
 
 /*
@@ -1259,6 +1265,10 @@ static int adreno_pm_notifier(struct notifier_block *nb, unsigned long event, vo
 	struct generic_pm_domain *pd = NULL;
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 
+	/* The component may have registered before completing probe. */
+	if (!smp_load_acquire(&device->pdev_loaded))
+		return NOTIFY_DONE;
+
 	if ((event != PM_SUSPEND_PREPARE) && (event != PM_POST_SUSPEND))
 		return NOTIFY_DONE;
 
@@ -1513,7 +1523,11 @@ int adreno_device_probe(struct platform_device *pdev,
 	 */
 	if (device->pwrctrl.gx_pd || device->pwrctrl.gmu_cx_pd) {
 		adreno_dev->pm_nb.notifier_call = adreno_pm_notifier;
-		register_pm_notifier(&adreno_dev->pm_nb);
+		status = register_pm_notifier(&adreno_dev->pm_nb);
+		if (status) {
+			adreno_dev->pm_nb.notifier_call = NULL;
+			dev_warn(device->dev, "PM notifier registration failed: %d\n", status);
+		}
 	}
 
 	kgsl_qcom_va_md_register(device);
@@ -1557,8 +1571,9 @@ static int adreno_bind(struct device *dev)
 	if (!ret) {
 		struct kgsl_device *device = dev_get_drvdata(dev);
 
-		device->pdev_loaded = true;
 		srcu_init_notifier_head(&device->nh);
+		/* Touch wake and first open may now use the initialized device. */
+		smp_store_release(&device->pdev_loaded, true);
 	} else {
 		/*
 		 * Handle resource clean up through unbind, instead of a
@@ -1575,6 +1590,7 @@ static void adreno_unbind(struct device *dev)
 	struct adreno_device *adreno_dev;
 	struct kgsl_device *device;
 	const struct adreno_gpudev *gpudev;
+	bool loaded;
 
 	device = dev_get_drvdata(dev);
 	if (!device)
@@ -1584,23 +1600,37 @@ static void adreno_unbind(struct device *dev)
 	if (!device->pdev)
 		return;
 
-	if (device->pdev_loaded) {
-		srcu_cleanup_notifier_head(&device->nh);
-		device->pdev_loaded = false;
-	}
-
 	adreno_dev = ADRENO_DEVICE(device);
 	gpudev = ADRENO_GPU_DEVICE(adreno_dev);
+	loaded = device->pdev_loaded;
+	WRITE_ONCE(device->pdev_loaded, false);
+
+	if (adreno_dev->pm_nb.notifier_call) {
+		unregister_pm_notifier(&adreno_dev->pm_nb);
+		adreno_dev->pm_nb.notifier_call = NULL;
+		complete_all(&adreno_dev->suspend_recovery_gate);
+	}
+
+#ifdef CONFIG_INPUT
+	if (adreno_input_handler.private == device) {
+		input_unregister_handler(&adreno_input_handler);
+		adreno_input_handler.private = NULL;
+	}
+#endif
+	/* Finish queue attempts that saw pdev_loaded before cancelling. */
+	synchronize_rcu();
+	cancel_work_sync(&adreno_dev->input_work);
+
+	/* Touch wake can arm the idle timer. The GPU-specific probe sets it up. */
+	if (loaded) {
+		timer_shutdown_sync(&device->idle_timer);
+		cancel_work_sync(&device->idle_check_ws);
+	}
 
 	trace_array_put(device->fence_trace_array);
 
 	if (gpudev->remove != NULL)
 		gpudev->remove(adreno_dev);
-
-#ifdef CONFIG_INPUT
-	if (adreno_input_handler.private)
-		input_unregister_handler(&adreno_input_handler);
-#endif
 
 	kgsl_qcom_va_md_unregister(device);
 	adreno_coresight_remove(adreno_dev);
@@ -1619,6 +1649,8 @@ static void adreno_unbind(struct device *dev)
 		adreno_dev->dispatch_ops->close(adreno_dev);
 
 	kgsl_device_platform_remove(device);
+	if (loaded)
+		srcu_cleanup_notifier_head(&device->nh);
 
 	component_unbind_all(dev, NULL);
 
@@ -1864,7 +1896,8 @@ static int adreno_first_open(struct kgsl_device *device)
 	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 	const struct adreno_power_ops *ops = ADRENO_POWER_OPS(adreno_dev);
 
-	if (!device->pdev_loaded)
+	/* Pair with adreno_bind's publication of the notifier head. */
+	if (!smp_load_acquire(&device->pdev_loaded))
 		return -ENODEV;
 
 	return ops->first_open(adreno_dev);
@@ -3976,7 +4009,8 @@ static int adreno_hibernation_resume(struct device *dev)
 
 	gmu_core_dev_force_first_boot(device);
 
-	msm_adreno_tz_reinit(pwrscale->devfreqptr);
+	if (pwrscale->devfreqptr && !pwrscale->closing)
+		msm_adreno_tz_reinit(pwrscale->devfreqptr);
 
 	ops->pm_resume(adreno_dev);
 

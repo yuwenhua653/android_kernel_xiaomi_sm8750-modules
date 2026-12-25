@@ -32,6 +32,8 @@ struct kgsl_power_stats {
  * @freq_table - GPU frequencies for the DCVS algorithm
  * @accum_stats - Accumulated statistics for various frequency calculations
  * @enabled - Whether or not power scaling is enabled
+ * @closing - Block new requests until a subsequent successful bind
+ * @devfreq_link - The devfreq link was created by this instance
  * @time - Last submitted sample timestamp
  * @devfreq_wq - Main devfreq workqueue
  * @devfreq_suspend_ws - Pass device suspension to devfreq
@@ -51,6 +53,8 @@ struct kgsl_pwrscale {
 	unsigned long freq_table[KGSL_MAX_PWRLEVELS];
 	struct kgsl_power_stats accum_stats;
 	bool enabled;
+	bool closing;
+	bool devfreq_link;
 	ktime_t time;
 	struct workqueue_struct *devfreq_wq;
 	struct work_struct devfreq_suspend_ws;

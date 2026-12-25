@@ -68,7 +68,8 @@ class OssPolicyTests(unittest.TestCase):
                 partial = {'depends': [dep for dep in providers if dep != provider]}
                 with self.assertRaisesRegex(ValueError, f'ELF dependency on {provider}'):
                     check_oss_plan(policy, dict(modules, **{name: partial}), owners, board)
-        for name in ('millet_oem_cgroup', 'dynamic_readahead', 'miscore', 'perfmgr', 'mca_pwm_fan'):
+        for name in ('millet_oem_cgroup', 'dynamic_readahead', 'miscore', 'perfmgr', 'mca_pwm_fan',
+                     'mi_perf_memory', 'rss_monitor'):
             with self.assertRaisesRegex(ValueError, 'unselected service'):
                 check_oss_plan(policy, modules, dict(owners, **{name: 'vendor_boot'}), board)
         for alternate in ('aw882xx_dlkm', 'cs35l43_dlkm', 'fs19xx_dlkm', 'tas25xx_dlkm'):

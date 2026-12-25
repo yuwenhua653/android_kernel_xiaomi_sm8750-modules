@@ -1,3 +1,5 @@
+import copy
+import json
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -69,6 +71,57 @@ class CoverageTests(unittest.TestCase):
         result = module.coverage({"modules": []}, {"modules": {}})
         self.assertFalse(result["module_name_coverage_complete"])
         self.assertFalse(result["flash_ready"])
+
+
+class DualCoverageTests(unittest.TestCase):
+    def setUp(self):
+        from annibale_vendor_coverage import REFERENCE, verify_inventory
+        self.inventory = json.loads((Path(__file__).resolve().parents[2] /
+                                     'configs' / REFERENCE).read_text())
+        self.lists = verify_inventory(self.inventory)
+
+    def test_two_vendor_sets_and_missing_categories(self):
+        from annibale_vendor_coverage import compare_vendor_names
+        os4 = set.union(*self.lists['hyperos4'].values())
+        aosp = set.union(*self.lists['aosp'].values())
+        self.assertEqual((len(os4), len(aosp), len(os4 | aosp)), (535, 527, 543))
+        report = compare_vendor_names(self.inventory, os4)
+        self.assertEqual(set(report['aosp_only_missing']),
+                         {'miwill', 'ftun', 'migt', 'metis', 'mi_schedule',
+                          'binder_prio', 'miloadtrace', 'mi_perf_memory'})
+        self.assertFalse(report['flash_ready'])
+        report = compare_vendor_names(self.inventory, aosp - {'mist'})
+        self.assertEqual(report['shared_missing'], ['mist'])
+        self.assertIn('miscore', report['hyperos4_only_missing'])
+        self.assertIn('mist', report['aosp']['vendor_boot']['missing'])
+
+    def test_changed_duplicate_or_repartitioned_inventory_fails(self):
+        from annibale_vendor_coverage import verify_inventory
+        for name in ('mist', 'miwill', 'miscore', 'new_provider'):
+            data = copy.deepcopy(self.inventory)
+            data['vendor_boot']['shared'].append(name)
+            data['vendor_boot']['shared'].sort()
+            with self.assertRaises(ValueError):
+                verify_inventory(data)
+        data = copy.deepcopy(self.inventory)
+        data['vendor_dlkm']['aosp'].remove('ftun')
+        with self.assertRaises(ValueError):
+            verify_inventory(data)
+
+    def test_tampered_elf_cannot_count_on_either_rom(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'mist.ko'
+            elf_module(path, 'mist')
+            item = {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+            for valid in (True, False):
+                if not valid:
+                    path.write_bytes(b'')
+                result = module.coverage({'modules': [{'name': 'mist'}]},
+                                         {'modules': {'mist': item}}, self.inventory)
+                self.assertEqual(result['module_name_coverage_complete'], valid)
+                self.assertEqual('mist' in result['vendor_normal']['shared_missing'], not valid)
+                self.assertFalse(result['all_references_matched'])
+                self.assertFalse(result['flash_ready'])
 
 
 if __name__ == "__main__":

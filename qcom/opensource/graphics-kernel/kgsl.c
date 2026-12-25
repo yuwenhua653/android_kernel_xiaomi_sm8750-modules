@@ -5253,7 +5253,10 @@ error:
 
 void kgsl_device_platform_remove(struct kgsl_device *device)
 {
-	del_timer(&device->work_period_timer);
+	/* Finish the last accounting interval without allowing a rearm. */
+	if (timer_shutdown_sync(&device->work_period_timer))
+		queue_work(kgsl_driver.lockless_workqueue, &device->work_period_ws);
+	flush_work(&device->work_period_ws);
 
 	kthread_destroy_worker(device->events_worker);
 

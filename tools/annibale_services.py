@@ -7,7 +7,7 @@ from audit_annibale_stock import exports
 from verify_annibale_modules import module_info
 
 # Only services requested in both normal load lists enter the common plan.
-# The optional freezer check, perfmgr and accessory are build-only.
+# Experimental providers and ROM-specific memory controls stay out of load lists.
 MILLET_SERVICES = ('millet_core', 'millet_pkg', 'millet_hs', 'binder_gki',
                    'millet_binder', 'millet_sig')
 EARLY_SERVICES = MILLET_SERVICES + ('xm_power',)
@@ -22,13 +22,16 @@ SERVICE_GROUPS = {
     'xiaomi/monitor/annibale/process_monitor': ('process_monitor',),
     'xiaomi/monitor/annibale/hangdetect': ('hangdetect',),
     'xiaomi/perfmgr/annibale': ('perfmgr',),
+    'xiaomi/monitor/annibale/rss_monitor': ('rss_monitor',),
+    'xiaomi/mi_perf_memory/annibale': ('mi_perf_memory',),
     'xiaomi/miscore/annibale': ('miscore',),
     'xiaomi/memory/annibale': MEMORY_SERVICES + ('dynamic_readahead',),
     'xiaomi/reclaim/annibale': ('scene_swappiness',),
     'xiaomi/network/annibale': NETWORK_SERVICES,
 }
 FAN_GROUP = 'xiaomi/accessory/annibale'
-BUILD_ONLY = {'millet_oem_cgroup', 'perfmgr', 'mca_pwm_fan'}
+BUILD_ONLY = {'millet_oem_cgroup', 'perfmgr', 'mca_pwm_fan',
+              'mi_perf_memory', 'rss_monitor'}
 SERVICE_DEPS = {
     'binder_gki': ('millet_core',),
     'millet_hs': ('millet_core',),
@@ -98,6 +101,14 @@ SERVICE_IMPORTS = {
                         '__tracepoint_android_vh_check_uninterruptible_tasks',
                         '__tracepoint_android_vh_check_uninterruptible_tasks_dn'),
     'hangdetect': ('misc_register', 'misc_deregister', 'cancel_delayed_work_sync'),
+    'mi_perf_memory': ('__tracepoint_android_vh_tune_scan_type',
+                       '__tracepoint_android_vh_shrink_slab_bypass',
+                       '__tracepoint_android_vh_throttle_direct_reclaim_bypass',
+                       'try_to_free_mem_cgroup_pages', 'root_mem_cgroup',
+                       'proc_remove', 'sysfs_remove_group', 'try_module_get', 'module_put', 'capable'),
+    'rss_monitor': ('__tracepoint_rss_stat', 'tracepoint_probe_unregister',
+                    'genl_register_family', 'genl_unregister_family',
+                    'proc_remove', 'destroy_workqueue', 'capable'),
     'miscore': ('genl_register_family', 'nf_register_net_hooks',
                 '__tracepoint_android_vh_udp_unicast_rcv_skb',
                 '__tracepoint_android_vh_udp6_unicast_rcv_skb'),
