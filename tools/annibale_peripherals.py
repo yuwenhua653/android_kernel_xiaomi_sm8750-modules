@@ -16,11 +16,14 @@ PWM = PMK + '/pmk8550-pwm'
 RNG = '/soc/rng@10c3000'
 HDMI = '/soc/qcom,msm-ext-disp/qcom,msm-ext-disp-audio-codec-rx'
 
-CONFIG = ('USB_XHCI_SIDEBAND', 'SND_USB_AUDIO_QMI', 'QTI_GLINK_ADC', 'HWMON',
+CONFIG = ('REGULATOR_QTI_FIXED_VOLTAGE', 'REGULATOR_PROXY_CONSUMER', 'REGULATOR_DEBUG_CONTROL',
+          'USB_XHCI_SIDEBAND', 'SND_USB_AUDIO_QMI', 'QTI_GLINK_ADC', 'HWMON',
           'SENSORS_QTI_AMOLED_ECM', 'NVMEM_SPMI_SDAM', 'LEDS_QCOM_LPG',
           'CRYPTO_DEV_QCOM_RNG', 'QTI_PMIC_GLINK', 'QCOM_SMP2P_SLEEPSTATE', 'QSEE_IPC_IRQ_BRIDGE')
 BUILTIN = ('SND_USB_AUDIO', 'USB_XHCI_HCD', 'USB_XHCI_PLATFORM', 'REGULATOR_FIXED_VOLTAGE')
 IMPORTS = {
+    'qti_fixed_regulator': ('devm_regulator_proxy_consumer_register', 'devm_regulator_debug_register',
+                            'regulator_proxy_consumer_sync_state', 'devm_regulator_register'),
     'smp2p_sleepstate': ('devm_qcom_smem_state_get', 'devm_request_threaded_irq',
                          'unregister_pm_notifier'),
     'qsee_ipc_irq_bridge': ('free_irq', 'cdev_device_add', 'cdev_device_del',
@@ -50,11 +53,20 @@ def check_peripheral_plan(config, plan, verified):
         info, imported = module_info(path)
         if info['name'] != [name] or not set(interfaces) <= imported.keys():
             raise ValueError('peripheral provider mismatch: ' + name)
+        if name == 'qti_fixed_regulator':
+            # fixed.c is compiled twice. Only the QTI build provides the
+            # distinct platform driver and the AVDD proxy operations.
+            data = sections(path)
+            if ('of:N*T*Cqti-regulator-fixed' not in info.get('alias', []) or
+                    not any(b'qti-reg-fixed-voltage\0' in v for k, v in data.items()
+                            if k.startswith('.rodata'))):
+                raise ValueError('wrong QTI regulator driver')
         if name == 'qti_amoled_ecm':
             # This platform driver does not publish MODULE_DEVICE_TABLE.
             if b'qcom,amoled-ecm' not in sections(path).get('.rodata', b'').split(b'\0'):
                 raise ValueError('unlinked AMOLED-ECM match table')
-    if any('qti_fixed_regulator' in group for group in plan['partitions'].values()):
+    selected = [n for group in plan['partitions'].values() for n in group]
+    if selected.count('qti_fixed_regulator') != 1 or 'fixed' in selected:
         raise ValueError('duplicate regulator-fixed provider')
 
 

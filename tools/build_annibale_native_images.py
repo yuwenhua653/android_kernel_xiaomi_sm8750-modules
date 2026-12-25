@@ -128,6 +128,9 @@ def main():
     verify_early_files(early, stage / 'vendor_boot')
     dt_report = json.loads((args.dt_images / 'validation.json').read_text())
     dtb, dtbo, _ = read_profile(args.dt_images, dt_report, family, args.display_mode)
+    if any(m['name'] == 'qti_fixed_regulator' for m in staged['modules']):
+        from annibale_native_dt import check_avdd_images
+        check_avdd_images(dtb, dtbo)
     for name in ('.config', 'arch/arm64/boot/Image', 'Module.symvers', 'include/config/kernel.release'):
         require(file_sha(args.kernel_out / name) == staged['kernel_input_sha256'][name], 'kernel/stage input mismatch')
     config = (args.kernel_out / '.config').read_text().splitlines()

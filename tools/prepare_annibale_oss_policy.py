@@ -71,6 +71,7 @@ MONITOR_CONFIG = (
     'QTI_QCOM_SCMI_CLIENT', 'QTI_SCMI_VENDOR_PROTOCOL',
 )
 BOARD_LATE = {
+    'qti_fixed_regulator': 'Annibale uses a GPIO-free, self-referencing AVDD proxy.',
     'qrtr_mhi': 'The Kiwi WLAN controller uses the MHI IPCR channel for QRTR.',
     'msm_show_resume_irq': 'The GIC resume diagnostic is present in both late load lists.',
     'xhci_sideband': 'Secondary xHCI interrupter support for USB audio offload.',
@@ -99,6 +100,7 @@ BOARD_LATE = {
     'qti_userspace_cdev': 'The display-fps cooling maps use the userspace cooling device.',
 }
 BOARD_IMPORTS = {
+    'qti_fixed_regulator': ('proxy_consumer', 'debug_regulator'),
     'qrtr_mhi': ('mhi', 'qrtr'),
     'pmic_pon_log': ('qcom_ipc_logging',),
     'snd_usb_audio_qmi': ('qmi_helpers', 'qcom_ipc_logging', 'xhci_sideband'),
@@ -117,7 +119,8 @@ BOARD_IMPORTS = {
 }
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
         'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES + tuple(BOARD_LATE)
-BOARD_COMPATIBLES = {'pmic_pon_log': 'qcom,pmic-pon-log',
+BOARD_COMPATIBLES = {'qti_fixed_regulator': 'qti-regulator-fixed',
+                     'pmic_pon_log': 'qcom,pmic-pon-log',
                      'qcom_reboot_reason': 'qcom,reboot-reason',
                      'msm_show_resume_irq': 'qcom,show-resume-irqs',
                      'snd_usb_audio_qmi': 'qcom,usb-audio-qmi-dev',
@@ -134,6 +137,7 @@ BOARD_COMPATIBLES = {'pmic_pon_log': 'qcom,pmic-pon-log',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
 SUPPLIERS = {
+    'msm_drm': ('qti_fixed_regulator', 'Register the display regulator proxy before DRM.'),
     'cnss2': ('qrtr_mhi', 'Bind the IPCR transport before CNSS starts Kiwi firmware discovery.'),
     'qcom_reboot_reason': ('nvmem_qcom_spmi_sdam', 'Use the 0x7100 SDAM restart cell.'),
     'pmic_pon_log': ('nvmem_qcom_spmi_sdam', 'The PON log spans 0x7400 and 0x7500.'),

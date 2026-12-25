@@ -77,15 +77,21 @@ class PeripheralChecks(unittest.TestCase):
                 hw.check_peripheral_plan('\n'.join(cfg[:i] + cfg[i+1:]), plan, verified)
 
         def read(path):
-            return {'name': [path.stem]}, dict.fromkeys(hw.IMPORTS[path.stem])
+            return {'name': [path.stem], 'alias': ['of:N*T*Cqti-regulator-fixed']}, dict.fromkeys(hw.IMPORTS[path.stem])
 
         with patch.object(hw, 'module_info', read), patch.object(hw, 'sections') as sec:
-            sec.return_value = {'.rodata': b'qcom,amoled-ecm\0'}
+            sec.return_value = {'.rodata': b'qcom,amoled-ecm\0qti-reg-fixed-voltage\0'}
             hw.check_peripheral_plan('\n'.join(cfg), plan, verified)
             plan['partitions']['vendor_boot'] = ['qti_fixed_regulator']
             with self.assertRaisesRegex(ValueError, 'duplicate'):
                 hw.check_peripheral_plan('\n'.join(cfg), plan, verified)
+            plan['partitions']['vendor_boot'] = ['fixed']
+            with self.assertRaisesRegex(ValueError, 'duplicate'):
+                hw.check_peripheral_plan('\n'.join(cfg), plan, verified)
             plan['partitions']['vendor_boot'] = []
-            sec.return_value = {'.rodata': b'qcom,amoled-ecmX\0'}
+            sec.return_value = {'.rodata': b'qcom,amoled-ecm\0reg-fixed-voltage\0'}
+            with self.assertRaisesRegex(ValueError, 'wrong QTI'):
+                hw.check_peripheral_plan('\n'.join(cfg), plan, verified)
+            sec.return_value = {'.rodata': b'qcom,amoled-ecmX\0qti-reg-fixed-voltage\0'}
             with self.assertRaisesRegex(ValueError, 'unlinked'):
                 hw.check_peripheral_plan('\n'.join(cfg), plan, verified)

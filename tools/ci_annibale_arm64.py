@@ -99,7 +99,7 @@ def main():
     # Run the production C lifecycle and rollback harnesses before compiling.
     tests = ("candidates", "diagnostics", "fan_review", "kgsl", "mi_perf_memory",
              "miscore", "mitee", "rss_monitor", "mi_power", "memory_info", "io_monitor",
-             "dump_binder", "optional", "os4_sched", "aosp_sched", "variants", "optional_lifetime", "monitor_trial", "peripherals", "ipc", "restart_wifi")
+             "dump_binder", "optional", "os4_sched", "aosp_sched", "variants", "optional_lifetime", "monitor_trial", "peripherals", "ipc", "restart_wifi", "avdd")
     run(["python3", "-B", "-m", "unittest", "-v",
          *(f"tools/tests/test_annibale_{name}.py" for name in tests)], cwd=modules)
     out = workspace / "out"
