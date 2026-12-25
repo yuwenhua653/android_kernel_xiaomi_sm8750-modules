@@ -53,12 +53,47 @@ MCA = (
     'qcom_adsp_pd_protocol',
 )
 PUMP_PATH = 'drivers/power/supply/mca-oss/mca_hardware_ic/charge_pump_ic/sc8581/sc8581.ko'
+# Both normal vendor_dlkm lists request these. Several dependencies are
+# DT or RPMsg relationships and do not appear in ELF symbol imports.
+BOARD_LATE = {
+    'reboot_mode': 'Reboot-mode framework required by PMK8550 PON.',
+    'qcom_pon': 'The PON parent enumerates the four enabled key and bark children.',
+    'smp2p': 'ADSP, CDSP, modem and SOCCP use SMP2P interrupt and stop signals.',
+    'qrtr_smd': 'Transport for the three IPCRTR channels on the GLINK edges.',
+    'cdsprm': 'Resource manager on the CDSP GLINK edge.',
+    'ir_spi': 'Annibale IR transmitter at chip select 0 on the GENI SPI bus.',
+    'xiaomi_wifi_gpio': 'Board Wi-Fi SAR input. The driver retains its country and HWID checks.',
+    'qti_userspace_cdev': 'The display-fps cooling maps use the userspace cooling device.',
+}
+BOARD_IMPORTS = {
+    'qcom_pon': ('reboot_mode',),
+    'smp2p': ('qcom_ipc_logging', 'smem'),
+    'qrtr_smd': ('qrtr', 'qcom_glink'),
+    'xiaomi_wifi_gpio': ('hwid',),
+    'synx_driver': ('msm_hw_fence', 'ipclite'),
+}
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
-        'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES
-BOARD_COMPATIBLES = {'sc8581': 'sc8585_master', 'bcl_pmic5': 'qcom,pm8550-bcl-v5',
+        'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES + tuple(BOARD_LATE)
+BOARD_COMPATIBLES = {'qcom_pon': 'qcom,pm8998-pon', 'smp2p': 'qcom,smp2p',
+                     'cdsprm': 'qcom,msm-cdsprm-rpmsg', 'ir_spi': 'ir-spi',
+                     'xiaomi_wifi_gpio': 'xiaomi,xiaomi-wifi',
+                     'frpc_adsprpc': 'qcom,fastrpc', 'msm_mmrm': 'qcom,msm-mmrm',
+                     'smem_mailbox': 'qcom,smem_mailbox', 'ipclite': 'qcom,ipclite',
+                     'sc8581': 'sc8585_master', 'bcl_pmic5': 'qcom,pm8550-bcl-v5',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
 SUPPLIERS = {
+    'qcom_pon': ('qcom_spmi_pmic', 'PMK8550 PON needs its parent regmap.'),
+    'pm8941_pwrkey': ('qcom_pon', 'PON populates the power and resin key devices.'),
+    'smp2p': ('qcom_ipcc', 'SMP2P signals use IPCC mailboxes and interrupts.'),
+    'qcom_q6v5_pas': ('smp2p', 'Remote processors resolve SMP2P stop and IRQ signals.'),
+    'smem_mailbox': ('smp2p', 'The SUN mailbox refers to SMP2P modem states.'),
+    'ipam': ('smp2p', 'The IPA modem handshake consumes SMP2P state.'),
+    'qrtr_smd': ('qcom_glink_smem', 'IPCRTR uses the shared-memory GLINK transport.'),
+    'cdsprm': ('qcom_glink_smem', 'The CDSP resource manager uses GLINK.'),
+    'qti_userspace_cdev': ('qti_thermal_vendor_hooks', 'Register the display cooler after thermal hooks.'),
+    'ir_spi': ('spi_msm_geni', 'The IR device needs the GENI SPI controller.'),
+    'xiaomi_wifi_gpio': ('pinctrl_sun', 'The board SAR input uses TLMM GPIO 79.'),
     'mi_fp': ('msm_drm', 'The fingerprint consumer resolves its panel phandle.'),
     'mca_qcom_panel': ('msm_drm', 'The MCA panel consumer resolves the registered DRM panel.'),
     'bq27z561': ('i2c_msm_geni', 'annibale-charger-common.dtsi places BQ27Z561 on qupv3_se5_i2c.'),
@@ -105,7 +140,7 @@ def extend(policy, *, os4_services=False):
                         'compatible': 'sc8585_master', 'address': '0x6e',
                         'scope': 'SC8585 master candidate with a chip-ID check; SY6541 unqualified.'},
     }
-    reasons = dict(EARLY_BOARD, sc8581='The source module matches the enabled sc8585_master node.')
+    reasons = dict(EARLY_BOARD, **BOARD_LATE, sc8581='The source module matches the enabled sc8585_master node.')
     for partition, names in (('vendor_boot', EARLY), ('vendor_dlkm', LATE)):
         result['roots'].extend(names)
         result['ownership'].extend({'name': n, 'source': 'source-build', 'partition': partition,
@@ -152,7 +187,7 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
                                ('nxp_nci', 'smcinvoke_dlkm'), ('wcd9378_dlkm', 'sdca_registers_dlkm')):
         if provider not in modules.get(consumer, {}).get('depends', ()):
             raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
-    for consumer, providers in SERVICE_DEPS.items():
+    for consumer, providers in {**SERVICE_DEPS, **BOARD_IMPORTS}.items():
         for provider in providers:
             if provider not in modules.get(consumer, {}).get('depends', ()):
                 raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
@@ -179,6 +214,10 @@ def check_service_placement(policy, owners, builtins=()):
 
 
 def check_board_alias(policy, name, aliases):
+    if policy.get('oss_profile') == PROFILE and name == 'qrtr_smd':
+        if 'rpmsg:IPCRTR' not in aliases:
+            raise ValueError('qrtr_smd: staged ELF lacks RPMsg IPCRTR alias')
+        return 'rpmsg:IPCRTR'
     if policy.get('oss_profile') == PROFILE and name in BOARD_COMPATIBLES:
         alias = 'of:N*T*C' + BOARD_COMPATIBLES[name]
         if alias not in aliases:

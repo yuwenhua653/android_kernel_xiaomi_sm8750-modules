@@ -193,7 +193,8 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
                                       'installed_size': dest.stat().st_size, 'btf_sections': btf})
             alias = check_board_alias(policy, entry['name'], info.get('alias', ()))
             if alias:
-                report['modules'][-1]['board_of_alias'] = alias
+                key = 'board_rpmsg_alias' if alias.startswith('rpmsg:') else 'board_of_alias'
+                report['modules'][-1][key] = alias
         for partition in PARTITIONS:
             own = [e for e in plan['entries'] if e['partition'] == partition]
             extra = [e for e in plan['entries'] if e['partition'] == 'system_dlkm'] if partition == 'vendor_dlkm' else []

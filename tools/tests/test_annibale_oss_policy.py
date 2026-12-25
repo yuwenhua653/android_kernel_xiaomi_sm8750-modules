@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from annibale_services import EARLY_SERVICES, LATE_SERVICES, SERVICE_DEPS
+from prepare_annibale_oss_policy import BOARD_IMPORTS, BOARD_LATE, SUPPLIERS
 from prepare_annibale_oss_policy import EARLY, MCA, PROFILE, PUMP_PATH, check_board_alias, check_oss_plan, extend
 from prepare_annibale_sla_policy import extend as extend_sla
 
@@ -61,6 +62,7 @@ class OssPolicyTests(unittest.TestCase):
                         'nxp_nci': ['smcinvoke_dlkm'], 'wcd9378_dlkm': ['sdca_registers_dlkm'],
                         'mi_thermal_interface': ['panel_event_notifier', 'mca_event', 'mca_smart_charge']}
         dependencies.update(SERVICE_DEPS)
+        dependencies.update(BOARD_IMPORTS)
         modules.update({name: {'depends': providers} for name, providers in dependencies.items()})
         check_oss_plan(policy, modules, owners, board)
         for name, providers in dependencies.items():
@@ -90,6 +92,27 @@ class OssPolicyTests(unittest.TestCase):
             check_oss_plan(policy, modules, dict(owners, sc8581_sy6541='vendor_dlkm'), board)
         with self.assertRaisesRegex(ValueError, 'conflicting providers'):
             check_oss_plan(policy, modules, owners, board, {'sc8581_sy6541'})
+
+    def test_normal_board_consumers_and_providers(self):
+        for family in ('tfa', 'sia'):
+            for extra in (False, True):
+                policy = extend(self.base(family), os4_services=extra)
+                owners = {row['name']: row['partition'] for row in policy['ownership']}
+                for name in BOARD_LATE:
+                    self.assertEqual(owners[name], 'vendor_dlkm')
+                    self.assertEqual(policy['roots'].count(name), 1)
+                for name, (supplier, _) in SUPPLIERS.items():
+                    self.assertIn(supplier, policy['board_requires'][name]['modules'])
+                self.assertIn('qcom_pon', policy['board_requires']['pm8941_pwrkey']['modules'])
+                self.assertIn('smp2p', policy['board_requires']['qcom_q6v5_pas']['modules'])
+                self.assertIn('smp2p', policy['board_requires']['smem_mailbox']['modules'])
+
+    def test_rpmsg_not_interchangeable_with_qrtr_gunyah(self):
+        policy = extend(self.base('tfa'))
+        self.assertEqual(check_board_alias(policy, 'qrtr_smd', ['rpmsg:IPCRTR']), 'rpmsg:IPCRTR')
+        for wrong in ([], ['of:N*T*Cqcom,qrtr-gunyah'], ['rpmsg:other']):
+            with self.assertRaisesRegex(ValueError, 'IPCRTR'):
+                check_board_alias(policy, 'qrtr_smd', wrong)
 
     def test_charge_pump_alias_must_match_the_master_node(self):
         policy = extend(self.base('sia'))

@@ -135,6 +135,59 @@ def inspect(tree, cells):
     return {'active_nodes': counts, 'cpus': len(cpus), 'references': references}
 
 
+def inspect_board_services(tree, cells):
+    """Verify devices whose suppliers cannot be inferred from ELF imports."""
+    nodes = tree.nodes
+    by_id = {cells(n['phandle'])[0]: p for p, n in nodes.items() if 'phandle' in n}
+
+    def locate(compatible):
+        matches = [p for p, n in nodes.items() if
+                   compatible.encode() in n.get('compatible', b'').split(b'\0') and enabled(nodes, p)]
+        require(len(matches) == 1, 'expected one enabled ' + compatible)
+        return matches[0]
+
+    pon = locate('qcom,pm8998-pon')
+    keys = [nodes[p].get('compatible', b'').split(b'\0')[0].decode()
+            for p in tree.children(pon) if enabled(nodes, p)]
+    require(sorted(keys) == sorted('qcom,pmk8350-' + s for s in
+            ('pwrkey', 'resin', 'pwrkey-bark', 'pwrkey-resin-bark')), 'wrong PMK8550 PON children')
+    require(cells(nodes[pon]['reg']) == [0x1300, 0x800], 'wrong PON register windows')
+
+    routes = {}
+    for peer, pid, client in (('adsp', 2, 3), ('cdsp', 5, 6), ('modem', 1, 2), ('soccp', 19, 46)):
+        path = '/soc/qcom,smp2p-' + peer
+        props = nodes[path]
+        irq = cells(props['interrupt-parent'])
+        ipcc = by_id.get(irq[0]) if len(irq) == 1 else None
+        require(enabled(nodes, path) and props['compatible'] == b'qcom,smp2p\0' and
+                cells(props['qcom,remote-pid']) == [pid] and ipcc and enabled(nodes, ipcc) and
+                b'qcom,ipcc' in nodes[ipcc]['compatible'].split(b'\0') and
+                cells(props['interrupts']) == [client, 2, 1] and
+                cells(props['mboxes']) == irq + [client, 2], 'broken SMP2P route: ' + peer)
+        routes[peer] = pid
+    channels = [p for p, n in nodes.items() if n.get('qcom,glink-channels') == b'IPCRTR\0'
+                and enabled(nodes, p)]
+    require(len(channels) == 3 and all(any(p.startswith('/soc/remoteproc-' + peer + '@')
+            and p.endswith('/glink-edge/qcom,' + endpoint + '_qrtr') for p in channels)
+            for peer, endpoint in [('mss', 'modem'), ('adsp', 'adsp'), ('cdsp', 'cdsp')]),
+            'expected ADSP, CDSP and modem IPCRTR transports')
+    cdsp = locate('qcom,msm-cdsprm-rpmsg')
+    require(cdsp.startswith('/soc/remoteproc-cdsp@') and
+            nodes[cdsp]['qcom,glink-channels'] == b'cdsprmglink-apps-dsp\0', 'wrong CDSP RM endpoint')
+
+    cooler = locate('qcom,userspace-cooling-devices') + '/display-fps'
+    require(enabled(nodes, cooler) and cells(nodes[cooler]['qcom,max-level']) == [16] and
+            cells(nodes[cooler]['#cooling-cells']) == [2], 'invalid display-fps cooling device')
+    ir = nodes[locate('ir-spi')]
+    require(cells(ir['reg']) == [0] and cells(ir['spi-max-frequency']) == [19200000],
+            'unexpected IR chip select or frequency')
+    wifi = nodes[locate('xiaomi,xiaomi-wifi')]
+    require(cells(wifi['gpio']) == cells(nodes[tree.symbol('tlmm')]['phandle']) + [79, 0] and
+            cells(wifi['debounce-time']) == [30], 'unexpected Wi-Fi SAR input')
+    return {'pon_children': sorted(keys), 'smp2p': routes, 'ipcrtr': sorted(channels),
+            'display_cooling': cooler, 'cdsp_rm': cdsp}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--devicetrees', type=Path, required=True)
@@ -156,6 +209,7 @@ def main():
                 tree = Fdt(data)
                 result = inspect(tree, cells)
                 result['charging_devices'] = inspect_charger(tree, cells)
+                result['board_services'] = inspect_board_services(tree, cells)
                 result['sha256'] = actual_hash
                 results[str(path.relative_to(args.dt_images))] = result
     args.report.write_text(json.dumps({'status': 'power_dt_passed', 'hardware_verified': False, 'dtbs': results}, indent=2) + '\n')
