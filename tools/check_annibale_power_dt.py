@@ -243,6 +243,7 @@ def main():
     args = ap.parse_args()
     sys.path.insert(0, str(args.devicetrees / 'tools'))
     from annibale_fdt import Fdt, cells
+    from annibale_restart_wifi import inspect_board, reject_mutations
     from annibale_ipc import inspect_ipc, check_ipc_rejections
     from annibale_peripherals import check_peripherals, negative_checks
     from annibale_monitor_inputs import check_pmu, check_pmu_cases
@@ -259,6 +260,8 @@ def main():
                 tree = Fdt(data)
                 result = inspect(tree, cells)
                 result['charging_devices'] = inspect_charger(tree, cells)
+                result['restart_wifi'] = inspect_board(tree.nodes, enabled)
+                result['restart_wifi_rejections'] = reject_mutations(tree.nodes, enabled)
                 result['board_services'] = inspect_board_services(tree, cells)
                 result['qmi_thermal'] = inspect_qmi_thermal(tree, cells)
                 result['ipc'] = inspect_ipc(tree, cells)

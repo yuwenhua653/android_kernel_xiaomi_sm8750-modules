@@ -17,6 +17,8 @@ STOCK_LISTS = {
 # Both reference images select these at first stage. The enabled nodes below
 # also occur in the native Sun/Sunp board compositions.
 EARLY_BOARD = {
+    'qcom_reboot_reason': 'The PMK8550 SDAM restart reason cell is required before late init.',
+    'pmic_pon_log': 'The two PMK8550 PON FIFO banks are read during first stage.',
     'bcl_pmic5': 'Two enabled PMIC BCL sensors feed battery-current and voltage thermal zones.',
     'cpu_hotplug': 'Eight CPU cooling devices feed the Sun thermal cooling maps.',
     'cpucp_fast': 'The scheduler consumes the enabled CPUCP fast mailbox for its policy CPUs.',
@@ -69,6 +71,8 @@ MONITOR_CONFIG = (
     'QTI_QCOM_SCMI_CLIENT', 'QTI_SCMI_VENDOR_PROTOCOL',
 )
 BOARD_LATE = {
+    'qrtr_mhi': 'The Kiwi WLAN controller uses the MHI IPCR channel for QRTR.',
+    'msm_show_resume_irq': 'The GIC resume diagnostic is present in both late load lists.',
     'xhci_sideband': 'Secondary xHCI interrupter support for USB audio offload.',
     'snd_usb_audio_qmi': 'USB audio stream 11 and interrupter 2 on the apps SMMU.',
     'qti_glink_adc': 'Two GLINK SMB clients with three ADC channels each.',
@@ -95,6 +99,8 @@ BOARD_LATE = {
     'qti_userspace_cdev': 'The display-fps cooling maps use the userspace cooling device.',
 }
 BOARD_IMPORTS = {
+    'qrtr_mhi': ('mhi', 'qrtr'),
+    'pmic_pon_log': ('qcom_ipc_logging',),
     'snd_usb_audio_qmi': ('qmi_helpers', 'qcom_ipc_logging', 'xhci_sideband'),
     'qti_glink_adc': ('qti_pmic_glink',),
     'qti_amoled_ecm': ('hwmon', 'panel_event_notifier'),
@@ -111,7 +117,10 @@ BOARD_IMPORTS = {
 }
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
         'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES + tuple(BOARD_LATE)
-BOARD_COMPATIBLES = {'snd_usb_audio_qmi': 'qcom,usb-audio-qmi-dev',
+BOARD_COMPATIBLES = {'pmic_pon_log': 'qcom,pmic-pon-log',
+                     'qcom_reboot_reason': 'qcom,reboot-reason',
+                     'msm_show_resume_irq': 'qcom,show-resume-irqs',
+                     'snd_usb_audio_qmi': 'qcom,usb-audio-qmi-dev',
                      'qti_glink_adc': 'qcom,glink-adc', 'qcom_rng': 'qcom,trng',
                      'hdmi_dlkm': 'qcom,msm-ext-disp-audio-codec-rx',
                      'leds_qcom_lpg': 'qcom,pmk8550-pwm',
@@ -125,6 +134,9 @@ BOARD_COMPATIBLES = {'snd_usb_audio_qmi': 'qcom,usb-audio-qmi-dev',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
 SUPPLIERS = {
+    'cnss2': ('qrtr_mhi', 'Bind the IPCR transport before CNSS starts Kiwi firmware discovery.'),
+    'qcom_reboot_reason': ('nvmem_qcom_spmi_sdam', 'Use the 0x7100 SDAM restart cell.'),
+    'pmic_pon_log': ('nvmem_qcom_spmi_sdam', 'The PON log spans 0x7400 and 0x7500.'),
     'qsee_ipc_irq_bridge': ('qcom_spss', 'Bind the event bridge after its remote processor.'),
     'smp2p_sleepstate': ('smp2p', 'SMP2P must publish its incoming IRQ and SMEM state.'),
     'snd_usb_audio_qmi': ('arm_smmu', 'The offload context attaches to the apps SMMU.'),
@@ -206,6 +218,10 @@ def extend(policy, *, os4_services=False):
             'name': name, 'source': 'source-build', 'partition': partition,
             'reason': 'Selected only in the reviewed HyperOS 4 normal load list.'
         } for name, partition in OS4_SERVICES.items())
+    for name in ('qcom_reboot_reason', 'pmic_pon_log'):
+        result['board_requires'][name] = {
+            'modules': ['spmi_pmic_arb', 'qcom_spmi_pmic'],
+            'reason': 'Register the SPMI bus and PMIC before reading the SDAMs.'}
     for consumer, (supplier, reason) in SUPPLIERS.items():
         rule = result['board_requires'].setdefault(consumer, {'modules': [], 'reason': ''})
         if supplier not in rule['modules']:
@@ -297,6 +313,10 @@ def check_service_placement(policy, owners, builtins=()):
 
 
 def check_board_alias(policy, name, aliases):
+    if policy.get('oss_profile') == PROFILE and name == 'qrtr_mhi':
+        if 'mhi:IPCR' not in aliases:
+            raise ValueError('qrtr_mhi: staged ELF lacks MHI IPCR alias')
+        return 'mhi:IPCR'
     if policy.get('oss_profile') == PROFILE and name == 'qrtr_smd':
         if 'rpmsg:IPCRTR' not in aliases:
             raise ValueError('qrtr_smd: staged ELF lacks RPMsg IPCRTR alias')
