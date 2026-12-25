@@ -2,3 +2,4 @@
 obj-m += xm_power.o
 obj-m += powersave.o
 obj-m += unionpower.o
+obj-m += mi_power.o

@@ -89,6 +89,7 @@ BOARD_COMPATIBLES = {'bcl_soc': 'qcom,msm-bcl-soc',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
 SUPPLIERS = {
+    'mi_memory': ('ufs_qcom', 'Read standard UFS descriptors from the bound Qualcomm host.'),
     'bcl_soc': ('mca_business_battery_comp', 'Sample the MCA battery after its supply driver registers.'),
     'qti_qmi_sensor_v2': ('qrtr_smd', 'The modem sensor service is on the IPCRTR transport.'),
     'qti_qmi_cdev': ('qrtr_smd', 'The CDSP and modem cooling services use IPCRTR.'),

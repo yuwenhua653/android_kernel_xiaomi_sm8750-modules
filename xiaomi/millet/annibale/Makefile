@@ -6,3 +6,5 @@ obj-m += millet_oem_cgroup.o
 endif
 CFLAGS_binder_gki.o += -I$(srctree)/drivers/android
 obj-m += binder_gki.o millet_binder.o
+CFLAGS_dump_binder.o += -I$(srctree)/drivers/android
+obj-m += dump_binder.o

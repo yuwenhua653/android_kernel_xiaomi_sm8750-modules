@@ -34,7 +34,7 @@ def transfer(command, **kwargs):
 def verify_oss_profile(kernel_out, report):
     modules = report["modules"]
     for name in ("miev", "ntsync", "mi_rmap_efficiency", "kshrink_slabd", "leds_aw21024",
-                 "bootinfo", "hardwareinfo", "mi_thermal_interface", "cs_dsp", "mem_offline"):
+                 "bootinfo", "hardwareinfo", "mi_thermal_interface", "cs_dsp", "mem_offline", "cpq"):
         if name not in modules:
             raise ValueError("missing OSS kernel module: " + name)
     mca_root = kernel_out / "drivers/power/supply/mca-oss"
@@ -98,7 +98,8 @@ def main():
         raise ValueError("requires sibling sm8750, sm8750-modules and sm8750-devicetrees")
     # Run the production C lifecycle and rollback harnesses before compiling.
     tests = ("candidates", "diagnostics", "fan_review", "kgsl", "mi_perf_memory",
-             "miscore", "mitee", "rss_monitor")
+             "miscore", "mitee", "rss_monitor", "mi_power", "memory_info", "io_monitor",
+             "dump_binder")
     run(["python3", "-B", "-m", "unittest", "-v",
          *(f"tools/tests/test_annibale_{name}.py" for name in tests)], cwd=modules)
     out = workspace / "out"

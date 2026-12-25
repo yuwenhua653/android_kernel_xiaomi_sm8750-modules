@@ -107,6 +107,25 @@ class OssPolicyTests(unittest.TestCase):
                 self.assertIn('smp2p', policy['board_requires']['qcom_q6v5_pas']['modules'])
                 self.assertIn('smp2p', policy['board_requires']['smem_mailbox']['modules'])
 
+    def test_inventory_and_sleep_providers_exclude_review_only_candidates(self):
+        from prepare_annibale_oss_policy import check_service_placement
+        self.assertIn('qcom_stats', SERVICE_DEPS['mi_power'])
+        for family in ('tfa', 'sia'):
+            for os4 in (False, True):
+                policy = extend(self.base(family), os4_services=os4)
+                owners = {row['name']: row['partition'] for row in policy['ownership']}
+                for name in ('mi_memory', 'mi_power', 'ufs_qcom', 'qcom_stats'):
+                    self.assertEqual(owners[name], 'vendor_boot')
+                self.assertIn('ufs_qcom', policy['board_requires']['mi_memory']['modules'])
+                check_service_placement(policy, owners)
+                for name in ('cpq', 'io_monitor', 'dump_binder'):
+                    self.assertNotIn(name, policy['roots'])
+                    for part in ('vendor_boot', 'vendor_dlkm'):
+                        with self.assertRaisesRegex(ValueError, 'unselected service'):
+                            check_service_placement(policy, {**owners, name: part})
+                    with self.assertRaisesRegex(ValueError, 'built-in conflict'):
+                        check_service_placement(policy, owners, {name})
+
     def test_socd_requires_its_own_sensor_and_battery_supplier(self):
         for variant in ('tfa', 'sia'):
             for os4 in (False, True):
