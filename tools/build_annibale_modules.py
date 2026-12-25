@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from annibale_services import SERVICE_GROUPS, verify_services
 from audit_annibale_stock import exports
 from verify_annibale_modules import module_info, sections, verify
 
@@ -361,6 +362,8 @@ def main():
     groups = GROUPS + (PLATFORM_GROUPS if args.profile != 'media' else ())
     if args.profile in ('network', 'audio'):
         groups += NETWORK_GROUPS
+    if args.profile == 'audio':
+        groups += tuple(SERVICE_GROUPS)
     if args.experimental_sla:
         groups += ('xiaomi/sla/annibale',)
     kbuild = '# SPDX-License-Identifier: GPL-2.0-only\n' + ''.join(f'obj-m += {g}/\n' for g in groups)
@@ -465,6 +468,7 @@ def main():
                 verify_camera_messenger(stage, report['modules'])
                 verify_secure_nfc(stage, report['modules'])
                 verify_annibale_codecs(stage, report['modules'])
+                verify_services(stage, report['modules'])
                 if 'CONFIG_MI_THERMAL_INTERFACE=m' in config.splitlines():
                     verify_thermal_hal(kout, report['modules'])
                 if 'CONFIG_XIAOMI_PMIC_BOOTINFO=m' in config.splitlines():

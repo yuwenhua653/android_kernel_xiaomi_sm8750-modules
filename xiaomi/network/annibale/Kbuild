@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += miicmpfilter.o minet.o mibbr.o
+miicmpfilter-y := miicmpfilter/miicmpfilter_core.o miicmpfilter/miicmpfilter_nl.o
+minet-y := minet/minet_core.o minet/minet_nl.o minet/minet_tc.o minet/minet_idletimer.o
+mibbr-y := mibbr/tcp_mibbr.o mibbr/minet_ext.o mibbr/mibbr_config.o

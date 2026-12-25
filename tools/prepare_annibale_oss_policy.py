@@ -6,6 +6,8 @@ import copy
 import json
 from pathlib import Path
 
+from annibale_services import EARLY_SERVICES, LATE_SERVICES, SERVICE_DEPS
+
 
 PROFILE = 'annibale-oss-power'
 STOCK_LISTS = {
@@ -30,7 +32,7 @@ EARLY_BOARD = {
 EARLY = (
     'bootinfo', 'boottime', 'hwid', 'kshrink_slabd', 'lz4asm', 'mi_rmap_efficiency',
     'mi_ubt', 'miev', 'ntsync', 'printk_enhance', 'sched_penalty', 'zram', 'zsmalloc',
-) + tuple(EARLY_BOARD)
+) + tuple(EARLY_BOARD) + EARLY_SERVICES
 # Same-name full MCA outputs present in the reference vendor normal load list.
 # Hardware-specific alternatives with different names need a separate review.
 MCA = (
@@ -52,7 +54,7 @@ MCA = (
 )
 PUMP_PATH = 'drivers/power/supply/mca-oss/mca_hardware_ic/charge_pump_ic/sc8581/sc8581.ko'
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
-        'sc8581', 'sdca_registers_dlkm') + MCA
+        'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES
 BOARD_COMPATIBLES = {'sc8581': 'sc8585_master', 'bcl_pmic5': 'qcom,pm8550-bcl-v5',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
@@ -139,6 +141,12 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
                                ('nxp_nci', 'smcinvoke_dlkm'), ('wcd9378_dlkm', 'sdca_registers_dlkm')):
         if provider not in modules.get(consumer, {}).get('depends', ()):
             raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
+    for consumer, providers in SERVICE_DEPS.items():
+        for provider in providers:
+            if provider not in modules.get(consumer, {}).get('depends', ()):
+                raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
+    if {'dynamic_readahead', 'millet_oem_cgroup'}.intersection(owners):
+        raise ValueError('unselected service in the shared AOSP and HyperOS plan')
     if owners.get('typec_analog_acc_dlkm') != 'vendor_dlkm':
         raise ValueError('typec_analog_acc_dlkm: OSS profile requires vendor_dlkm ownership')
     alternatives = {'aw882xx_dlkm', 'fs19xx_dlkm', 'cs35l43_dlkm', 'tas25xx_dlkm'}

@@ -8,6 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
+from annibale_services import EARLY_SERVICES, LATE_SERVICES, SERVICE_DEPS
 from prepare_annibale_oss_policy import EARLY, MCA, PROFILE, PUMP_PATH, check_board_alias, check_oss_plan, extend
 from prepare_annibale_sla_policy import extend as extend_sla
 
@@ -34,6 +35,11 @@ class OssPolicyTests(unittest.TestCase):
                 self.assertEqual(owners[name], 'vendor_dlkm')
             self.assertEqual(owners['sched_penalty'], 'vendor_boot')
             self.assertEqual(owners['bootinfo'], 'vendor_boot')
+            for partition, names in (('vendor_boot', EARLY_SERVICES), ('vendor_dlkm', LATE_SERVICES)):
+                for name in names:
+                    self.assertEqual(owners[name], partition)
+                    self.assertEqual(extended['roots'].count(name), 1)
+            self.assertFalse({'millet_oem_cgroup', 'dynamic_readahead'} & owners.keys())
             self.assertTrue({'mi_cam', 'cameralog', 'cameramsger', 'sched_penalty', 'mi_thermal_interface'} <= set(extended['roots']))
             self.assertNotIn('typec_analog_acc_dlkm', extended['roots'])
             self.assertEqual(extend_sla(extended)['audio_variant'], family)
@@ -54,6 +60,7 @@ class OssPolicyTests(unittest.TestCase):
                         'typec_analog_acc_dlkm': ['ucsi_qti_glink'], 'hardwareinfo': ['minidump'],
                         'nxp_nci': ['smcinvoke_dlkm'], 'wcd9378_dlkm': ['sdca_registers_dlkm'],
                         'mi_thermal_interface': ['panel_event_notifier', 'mca_event', 'mca_smart_charge']}
+        dependencies.update(SERVICE_DEPS)
         modules.update({name: {'depends': providers} for name, providers in dependencies.items()})
         check_oss_plan(policy, modules, owners, board)
         for name, providers in dependencies.items():
@@ -61,6 +68,9 @@ class OssPolicyTests(unittest.TestCase):
                 partial = {'depends': [dep for dep in providers if dep != provider]}
                 with self.assertRaisesRegex(ValueError, f'ELF dependency on {provider}'):
                     check_oss_plan(policy, dict(modules, **{name: partial}), owners, board)
+        for name in ('millet_oem_cgroup', 'dynamic_readahead'):
+            with self.assertRaisesRegex(ValueError, 'unselected service'):
+                check_oss_plan(policy, modules, dict(owners, **{name: 'vendor_boot'}), board)
         for alternate in ('aw882xx_dlkm', 'cs35l43_dlkm', 'fs19xx_dlkm', 'tas25xx_dlkm'):
             with self.assertRaisesRegex(ValueError, 'alternative amplifier'):
                 check_oss_plan(policy, modules, dict(owners, **{alternate: 'vendor_dlkm'}), board)
@@ -87,6 +97,103 @@ class OssPolicyTests(unittest.TestCase):
         for wrong in ([], ['of:N*T*Csc8581'], ['of:N*T*Csc8585_slave'], ['i2c:sc8585_master']):
             with self.assertRaisesRegex(ValueError, 'staged ELF lacks board alias'):
                 check_board_alias(policy, 'sc8581', wrong)
+
+
+
+class ServiceTests(unittest.TestCase):
+    def test_millet_wire_privacy_and_memory_policy(self):
+        import subprocess
+        import tempfile
+        millet = ROOT / 'xiaomi/millet/annibale'
+        core = (millet / 'core.c').read_text()
+        event = core[core.index('static void fill_event'):core.index('int millet_sendto_user(')]
+        tests = (Path(__file__).with_name('millet_wire.c'),
+                 ROOT / 'xiaomi/memory/annibale/tests/memory_policy_test.c')
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'event.inc').write_text(event)
+            exe = Path(tmp) / 'test'
+            for src in tests:
+                with self.subTest(src=src.name):
+                    subprocess.run(['gcc', '-std=c11', '-O2', '-Wall', '-Werror', '-fsanitize=undefined',
+                                    '-fno-sanitize-recover=all', '-I', tmp, '-I', str(millet),
+                                    str(src), '-o', str(exe)], check=True)
+                    subprocess.run([exe], check=True)
+
+    def test_qualification_rejects_missing_export_import_or_wrong_elf(self):
+        from unittest.mock import patch
+        import annibale_services as services
+
+        stage = Path('/out/modules-test')
+        modules = {name: {'path': str(stage / group / (name + '.ko')),
+                          'depends': list(SERVICE_DEPS.get(name, ()))}
+                   for group, names in services.SERVICE_GROUPS.items() for name in names}
+        provided = {name: table.copy() for name, table in services.SERVICE_ABI.items()}
+        imported = {name: dict.fromkeys(names) for name, names in services.SERVICE_IMPORTS.items()}
+        params = {name: {'permission': 0o644}
+                  for name in ('vm_swappiness', 'kswapd_vm_swappiness', 'os4_foreground')}
+        with patch.object(services, 'exports', lambda path: provided[path.stem]), \
+             patch.object(services, 'module_info', lambda path: ({}, imported[path.stem])), \
+             patch.object(services, 'module_parameters', lambda path: params):
+            services.verify_services(stage, modules)
+            for name, item in modules.items():
+                with self.assertRaisesRegex(ValueError, 'expected source module'):
+                    services.verify_services(stage, dict(modules, **{name: dict(item, path='/wrong.ko')}))
+            for table in provided.values():
+                for symbol in table:
+                    table[symbol] ^= 1
+                    with self.assertRaisesRegex(ValueError, 'incompatible export'):
+                        services.verify_services(stage, modules)
+                    table[symbol] ^= 1
+            for table in imported.values():
+                for symbol in list(table):
+                    del table[symbol]
+                    with self.assertRaisesRegex(ValueError, 'missing interfaces'):
+                        services.verify_services(stage, modules)
+                    table[symbol] = None
+            imported['mibbr']['register_kprobe'] = None
+            with self.assertRaisesRegex(ValueError, 'private symbol'):
+                services.verify_services(stage, modules)
+            del imported['mibbr']['register_kprobe']
+            params['vm_swappiness']['permission'] = 0o666
+            with self.assertRaisesRegex(ValueError, 'unsafe control'):
+                services.verify_services(stage, modules)
+
+    def test_shared_and_os4_reclaim_boundaries(self):
+        import subprocess
+        import tempfile
+        src = ROOT / 'xiaomi/reclaim/annibale'
+        code = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <string.h>
+#include "scene_policy.h"
+int main(void)
+{
+    assert(10 * SCENE_THRESHOLD_UNIT == 25600);
+    assert(!scene_prefer_file(false, "app", "com.miui.home", 0));
+    assert(!scene_prefer_file(true, "swapon01", "com.miui.home", 0));
+    assert(!scene_prefer_file(true, "app", "other", -100));
+    assert(scene_prefer_file(true, "app", "com.miui.home", -100));
+    assert(scene_prefer_file(true, "app", "other", 0));
+    for (int w = 0; w <= SCENE_MAX; ++w) {
+        int k = SCENE_MAX - w;
+        assert(!scene_value(25599, 25600, true, k, w, false, 0));
+        assert(!scene_value(25599, 25600, false, k, w, false, 0));
+        assert(scene_value(25600, 25600, true, k, w, true, 51201) == k);
+        assert(scene_value(25600, 25600, false, k, w, true, 51200) == w);
+        assert(scene_value(25600, 25600, false, k, w, false, 51201) == w);
+        assert(!scene_value(25600, 25600, false, k, w, true, 51201));
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'scene'
+            for compiler in ('gcc', 'clang'):
+                with self.subTest(compiler=compiler):
+                    subprocess.run([compiler, '-std=c11', '-O2', '-Wall', '-Werror', '-I', str(src),
+                                    '-x', 'c', '-', '-o', str(exe)], text=True, input=code, check=True)
+                    subprocess.run([exe], check=True)
 
 
 if __name__ == '__main__':
