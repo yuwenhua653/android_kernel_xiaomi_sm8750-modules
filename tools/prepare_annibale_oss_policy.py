@@ -56,6 +56,7 @@ PUMP_PATH = 'drivers/power/supply/mca-oss/mca_hardware_ic/charge_pump_ic/sc8581/
 # Both normal vendor_dlkm lists request these. Several dependencies are
 # DT or RPMsg relationships and do not appear in ELF symbol imports.
 BOARD_LATE = {
+    'bcl_soc': 'The socd zone monitors battery depletion through PMIH010X.',
     'qti_qmi_sensor_v2': 'Seven modem QMI channels back the SDR and mmWave zones.',
     'qti_qmi_cdev': 'QMI cooling clients use the CDSP and modem services.',
     'reboot_mode': 'Reboot-mode framework required by PMK8550 PON.',
@@ -78,7 +79,8 @@ BOARD_IMPORTS = {
 }
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
         'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES + tuple(BOARD_LATE)
-BOARD_COMPATIBLES = {'qcom_pon': 'qcom,pm8998-pon', 'smp2p': 'qcom,smp2p',
+BOARD_COMPATIBLES = {'bcl_soc': 'qcom,msm-bcl-soc',
+                     'qcom_pon': 'qcom,pm8998-pon', 'smp2p': 'qcom,smp2p',
                      'cdsprm': 'qcom,msm-cdsprm-rpmsg', 'ir_spi': 'ir-spi',
                      'xiaomi_wifi_gpio': 'xiaomi,xiaomi-wifi',
                      'frpc_adsprpc': 'qcom,fastrpc', 'msm_mmrm': 'qcom,msm-mmrm',
@@ -87,6 +89,7 @@ BOARD_COMPATIBLES = {'qcom_pon': 'qcom,pm8998-pon', 'smp2p': 'qcom,smp2p',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
 SUPPLIERS = {
+    'bcl_soc': ('mca_business_battery_comp', 'Sample the MCA battery after its supply driver registers.'),
     'qti_qmi_sensor_v2': ('qrtr_smd', 'The modem sensor service is on the IPCRTR transport.'),
     'qti_qmi_cdev': ('qrtr_smd', 'The CDSP and modem cooling services use IPCRTR.'),
     'qcom_pon': ('qcom_spmi_pmic', 'PMK8550 PON needs its parent regmap.'),

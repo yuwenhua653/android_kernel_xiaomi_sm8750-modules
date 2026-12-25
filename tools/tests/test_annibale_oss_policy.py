@@ -107,6 +107,19 @@ class OssPolicyTests(unittest.TestCase):
                 self.assertIn('smp2p', policy['board_requires']['qcom_q6v5_pas']['modules'])
                 self.assertIn('smp2p', policy['board_requires']['smem_mailbox']['modules'])
 
+    def test_socd_requires_its_own_sensor_and_battery_supplier(self):
+        for variant in ('tfa', 'sia'):
+            for os4 in (False, True):
+                policy = extend(self.base(variant), os4_services=os4)
+                owner = [row['partition'] for row in policy['ownership'] if row['name'] == 'bcl_soc']
+                self.assertEqual(owner, ['vendor_dlkm'])
+                self.assertIn('mca_business_battery_comp', policy['board_requires']['bcl_soc']['modules'])
+                alias = 'of:N*T*Cqcom,msm-bcl-soc'
+                self.assertEqual(check_board_alias(policy, 'bcl_soc', [alias]), alias)
+                for aliases in ([], ['of:N*T*Cqcom,pm8550-bcl-v5']):
+                    with self.assertRaisesRegex(ValueError, 'staged ELF lacks board alias'):
+                        check_board_alias(policy, 'bcl_soc', aliases)
+
     def test_rpmsg_not_interchangeable_with_qrtr_gunyah(self):
         policy = extend(self.base('tfa'))
         self.assertEqual(check_board_alias(policy, 'qrtr_smd', ['rpmsg:IPCRTR']), 'rpmsg:IPCRTR')
