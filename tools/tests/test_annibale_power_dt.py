@@ -83,5 +83,43 @@ class ChargingBusTests(unittest.TestCase):
                 power.inspect_charger(tree, decode)
 
 
+class QmiThermalTests(unittest.TestCase):
+    def setUp(self):
+        self.sensors = '/soc/qmi-ts-sensors'
+        self.cooling = '/soc/qmi-tmd-devices'
+        self.nodes = {
+            '/': {}, '/soc': {}, '/soc/thermal-zones': {},
+            self.sensors: {'compatible': b'qcom,qmi-sensors\0', 'phandle': encode(100)},
+            self.sensors + '/modem': {'qcom,instance-id': encode(0), 'qcom,qmi-sensor-names':
+                                      b'sdr0_pa\0sdr0\0mmw0\0mmw1\0mmw2\0mmw3\0mmw_ific0\0'},
+            self.cooling: {'compatible': b'qcom,qmi-cooling-devices\0'},
+        }
+        for zone, index in zip(('sdr0_pa', 'sdr0', 'mmw0', 'mmw1', 'mmw2', 'mmw3', 'mmw_ific0'),
+                               (72, 38, 46, 47, 48, 49, 50)):
+            self.nodes['/soc/thermal-zones/' + zone] = {'thermal-sensors': encode(100, index)}
+        for peer, (instance, clients) in power.QMI_COOLERS.items():
+            path = self.cooling + '/' + peer
+            self.nodes[path] = {'qcom,instance-id': encode(instance)}
+            for name in clients:
+                self.nodes[path + '/' + name] = {'qcom,qmi-dev-name': name.encode() + b'\0',
+                                                '#cooling-cells': encode(2)}
+        self.tree = SimpleNamespace(nodes=self.nodes, children=lambda p: [
+            key for key in self.nodes if key.rpartition('/')[0] == p])
+
+    def test_reject_mismatched_endpoints(self):
+        result = power.inspect_qmi_thermal(self.tree, decode)
+        self.assertEqual(result['cooling_clients'], {'modem': 22, 'cdsp': 4})
+        for path, key, value in (
+                ('/soc/thermal-zones/sdr0_pa', 'thermal-sensors', encode(100, 38)),
+                ('/soc/thermal-zones/mmw2', 'thermal-sensors', encode(101, 48)),
+                (self.cooling + '/modem', 'qcom,instance-id', encode(67)),
+                (self.cooling + '/cdsp/cdsp_hw', 'qcom,qmi-dev-name', b'cdsp_sw\0'),
+                (self.cooling + '/modem/bcl', 'status', b'disabled\0'),
+                (self.sensors + '/modem', 'qcom,qmi-sensor-names', b'sdr0\0')):
+            with self.subTest(path=path), patch.dict(self.nodes[path], {key: value}):
+                with self.assertRaises(ValueError):
+                    power.inspect_qmi_thermal(self.tree, decode)
+
+
 if __name__ == '__main__':
     unittest.main()

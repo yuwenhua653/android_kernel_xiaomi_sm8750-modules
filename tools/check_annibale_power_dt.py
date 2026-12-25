@@ -188,6 +188,53 @@ def inspect_board_services(tree, cells):
             'display_cooling': cooler, 'cdsp_rm': cdsp}
 
 
+QMI_SENSORS = {'sdr0_pa': 72, 'sdr0': 38, 'mmw0': 46, 'mmw1': 47,
+               'mmw2': 48, 'mmw3': 49, 'mmw_ific0': 50}
+QMI_COOLERS = {
+    'cdsp': (67, {'cdsp_sw', 'cdsp_sw_hvx', 'cdsp_sw_hmx', 'cdsp_hw'}),
+    'modem': (0, {prefix + sub + '_dsc'
+                  for prefix in ('modem_lte', 'modem_nr', 'modem_nr_scg', 'pa_lte_sdr0',
+                                 'pa_nr_sdr0', 'pa_nr_sdr0_scg', 'mmw0', 'mmw1', 'mmw2', 'mmw3')
+                  for sub in ('', '_sub1')} | {'cpuv_restriction_cold', 'bcl'}),
+}
+
+
+def inspect_qmi_thermal(tree, cells):
+    """Check QMI service instances and the sensor IDs used by the thermal core."""
+    nodes = tree.nodes
+    sensors = '/soc/qmi-ts-sensors'
+    cooling = '/soc/qmi-tmd-devices'
+
+    def children(parent):
+        return [p for p in tree.children(parent) if enabled(nodes, p)]
+
+    require(nodes[sensors]['compatible'] == b'qcom,qmi-sensors\0' and
+            children(sensors) == [sensors + '/modem'], 'incorrect QMI sensor provider')
+    modem = nodes[sensors + '/modem']
+    names = modem['qcom,qmi-sensor-names'].decode().rstrip('\0').split('\0')
+    require(cells(modem['qcom,instance-id']) == [0] and sorted(names) == sorted(QMI_SENSORS),
+            'wrong QMI sensor instance or channels')
+    handle = cells(nodes[sensors]['phandle'])
+    for zone, index in QMI_SENSORS.items():
+        path = '/soc/thermal-zones/' + zone
+        require(enabled(nodes, path) and cells(nodes[path]['thermal-sensors']) == handle + [index],
+                'QMI thermal zone has the wrong sensor: ' + zone)
+
+    require(nodes[cooling]['compatible'] == b'qcom,qmi-cooling-devices\0' and
+            set(children(cooling)) == {cooling + '/' + s for s in QMI_COOLERS},
+            'unexpected QMI cooling providers')
+    for name, (instance, expected) in QMI_COOLERS.items():
+        path = cooling + '/' + name
+        devices = children(path)
+        clients = [nodes[p]['qcom,qmi-dev-name'].decode().rstrip('\0') for p in devices]
+        require(cells(nodes[path]['qcom,instance-id']) == [instance] and
+                sorted(clients) == sorted(expected) and
+                all(cells(nodes[p]['#cooling-cells']) == [2] for p in devices),
+                'wrong QMI cooling instance or clients: ' + name)
+    return {'sensors': QMI_SENSORS, 'cooling_clients': {name: len(clients)
+            for name, (_, clients) in QMI_COOLERS.items()}}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--devicetrees', type=Path, required=True)
@@ -210,6 +257,7 @@ def main():
                 result = inspect(tree, cells)
                 result['charging_devices'] = inspect_charger(tree, cells)
                 result['board_services'] = inspect_board_services(tree, cells)
+                result['qmi_thermal'] = inspect_qmi_thermal(tree, cells)
                 result['sha256'] = actual_hash
                 results[str(path.relative_to(args.dt_images))] = result
     args.report.write_text(json.dumps({'status': 'power_dt_passed', 'hardware_verified': False, 'dtbs': results}, indent=2) + '\n')

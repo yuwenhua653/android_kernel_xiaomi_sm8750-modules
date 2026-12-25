@@ -56,6 +56,8 @@ PUMP_PATH = 'drivers/power/supply/mca-oss/mca_hardware_ic/charge_pump_ic/sc8581/
 # Both normal vendor_dlkm lists request these. Several dependencies are
 # DT or RPMsg relationships and do not appear in ELF symbol imports.
 BOARD_LATE = {
+    'qti_qmi_sensor_v2': 'Seven modem QMI channels back the SDR and mmWave zones.',
+    'qti_qmi_cdev': 'QMI cooling clients use the CDSP and modem services.',
     'reboot_mode': 'Reboot-mode framework required by PMK8550 PON.',
     'qcom_pon': 'The PON parent enumerates the four enabled key and bark children.',
     'smp2p': 'ADSP, CDSP, modem and SOCCP use SMP2P interrupt and stop signals.',
@@ -66,6 +68,8 @@ BOARD_LATE = {
     'qti_userspace_cdev': 'The display-fps cooling maps use the userspace cooling device.',
 }
 BOARD_IMPORTS = {
+    'qti_qmi_sensor_v2': ('qmi_helpers',),
+    'qti_qmi_cdev': ('qmi_helpers',),
     'qcom_pon': ('reboot_mode',),
     'smp2p': ('qcom_ipc_logging', 'smem'),
     'qrtr_smd': ('qrtr', 'qcom_glink'),
@@ -83,6 +87,8 @@ BOARD_COMPATIBLES = {'qcom_pon': 'qcom,pm8998-pon', 'smp2p': 'qcom,smp2p',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
 SUPPLIERS = {
+    'qti_qmi_sensor_v2': ('qrtr_smd', 'The modem sensor service is on the IPCRTR transport.'),
+    'qti_qmi_cdev': ('qrtr_smd', 'The CDSP and modem cooling services use IPCRTR.'),
     'qcom_pon': ('qcom_spmi_pmic', 'PMK8550 PON needs its parent regmap.'),
     'pm8941_pwrkey': ('qcom_pon', 'PON populates the power and resin key devices.'),
     'smp2p': ('qcom_ipcc', 'SMP2P signals use IPCC mailboxes and interrupts.'),
