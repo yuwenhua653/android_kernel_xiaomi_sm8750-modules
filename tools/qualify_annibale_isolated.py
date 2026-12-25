@@ -16,24 +16,34 @@ from audit_annibale_oss_stage import verify_files
 from plan_annibale_modules import module_name, resolve
 from prepare_annibale_oss_policy import extend
 from stage_annibale_android import stage
-from verify_annibale_modules import module_info
+from verify_annibale_modules import module_info, sections
 
 GROUPS = {
+    't1': ('gpio_mi_t1',),
+    'adsp': ('adsp_sleepmon',),
+    'dmof': ('qti_dmof_scmi',),
     'modem': ('heap_mem_ext_v01', 'msm_memshare', 'msm_sharedmem'),
     'cache': ('mpam', 'mpam_msc', 'mpam_msc_slc', 'cpu_mpam', 'platform_mpam',
               'slc_mpam', 'llcc_heuristics', 'llcc_perfmon'),
 }
 REASONS = {
+    't1': 'No electrical validation of the three output levels on probe or modem restart.',
+    'adsp': 'Sleep failure policy may trigger remote recovery or a kernel panic.',
+    'dmof': 'Per-CPU worker, wakeup and CPU hotplug rollback still need validation.',
     'modem': 'VM ownership, DMA return, modem restart and client teardown require runtime validation.',
     'cache': 'CPU partitioning and LLC policy may change on probe. Firmware rollback is unverified.',
 }
 ORDER = {
+    'gpio_mi_t1': ('pinctrl_sun', 'rproc_qcom_common'),
+    'adsp_sleepmon': ('qcom_q6v5_pas', 'qcom_glink_smem', 'smem'),
+    'qti_dmof_scmi': ('cpu_phys_log_map', 'qcom_scmi_vendor', 'qcom_scmi_client'),
     'slc_mpam': ('mpam_msc_slc',),
     'cpu_mpam': ('sched_walt',),
     'llcc_perfmon': ('llcc_qcom', 'qcom_aoss'),
     'llcc_heuristics': ('llcc_qcom',),
 }
 ALIASES = {
+    'gpio_mi_t1': 'mdm,mi_t1_chip',
     'msm_sharedmem': 'qcom,sharedmem-uio',
     'msm_memshare': 'qcom,memshare',
     'mpam': 'qcom,mpam',
@@ -57,6 +67,50 @@ def cells(*args):
     return struct.pack('>' + 'I' * len(args), *args)
 
 
+# The ADSP monitor and DMOF use a platform match in .rodata, not an
+# exported OF alias for the platform device. Check both the binding
+# evidence and the production call sites through versioned imports.
+MATCHES = {'adsp_sleepmon': 'qcom,adsp-sleepmon', 'qti_dmof_scmi': 'qcom,dmof'}
+IMPORTS = {
+    'adsp_sleepmon': {'rproc_get_by_phandle', 'qcom_smem_get', 'qcom_register_ssr_notifier',
+                      'qcom_unregister_ssr_notifier'},
+    'qti_dmof_scmi': {'get_qcom_scmi_device', 'kthread_create_on_cpu', 'wakeup_source_register'},
+    'gpio_mi_t1': {'of_get_named_gpio', 'devm_gpio_request', 'qcom_register_ssr_notifier',
+                   'qcom_unregister_ssr_notifier'},
+}
+TLMM = '/soc/pinctrl@f000000'
+PINS = TLMM + '/t1_gpio_ctl'
+ADSP = '/soc/remoteproc-adsp@03000000'
+SCMI = '/soc/qcom,scmi'
+VENDOR = SCMI + '/protocol@80'
+
+
+def auxiliary(nodes, paths, active, handle):
+    for path in (TLMM, PINS, PINS + '/mux', PINS + '/config', ADSP, SCMI, VENDOR):
+        require(path in nodes and active(nodes, path), 'inactive provider ' + path)
+    t1 = nodes[paths['gpio_mi_t1']]
+    require(nodes[TLMM].get('compatible') == b'qcom,sun-tlmm\0'
+            and nodes[TLMM].get('#gpio-cells') == cells(2), 'T1 TLMM')
+    require(t1.get('first-gpio') == cells(46) and t1.get('gpio-count') == cells(3)
+            and t1.get('pinctrl-0') == handle(PINS)
+            and not {'clocks', 'clock-names'}.intersection(t1), 'T1 variant')
+    pins = b'gpio46\0gpio146\0gpio147\0'
+    mux, config = nodes[PINS + '/mux'], nodes[PINS + '/config']
+    require(mux.get('pins') == config.get('pins') == pins and mux.get('function') == b'gpio\0'
+            and config.get('drive-strength') == cells(2) and config.get('bias-disable') == b''
+            and config.get('output-enable') == b''
+            and not {'output-high', 'output-low', 'input-enable'}.intersection(config), 'T1 pins')
+    lines = {f'mi-t1-gpio-{i}': handle(TLMM) + cells(pin, 0)
+             for i, pin in enumerate((46, 146, 147), start=1)}
+    require({k: v for k, v in t1.items() if k.startswith('mi-t1-gpio-')} == lines, 'T1 GPIO lines')
+    require(nodes[ADSP].get('compatible') == b'qcom,sun-adsp-pas\0'
+            and nodes[paths['adsp_sleepmon']].get('qcom,rproc-handle') == handle(ADSP),
+            'ADSP monitor remote processor')
+    require(nodes[SCMI].get('compatible') == b'arm,scmi\0'
+            and nodes[VENDOR].get('reg') == cells(0x80)
+            and nodes[VENDOR].get('#clock-cells') == cells(1), 'SCMI vendor protocol')
+
+
 def resources(nodes, active):
     def find(compat):
         return [p for p, n in nodes.items()
@@ -69,10 +123,11 @@ def resources(nodes, active):
         return ref
 
     paths = {}
-    for name, compat in ALIASES.items():
+    for name, compat in {**ALIASES, **MATCHES}.items():
         matches = find(compat)
         require(len(matches) == 1, name)
         paths[name] = matches[0]
+    auxiliary(nodes, paths, active, handle)
     rmtfs = nodes[paths['msm_sharedmem']]
     require(rmtfs.get('reg-names') == b'rmtfs\0' and rmtfs.get('reg') == cells(0, 4 << 20)
             and rmtfs.get('qcom,client-id') == cells(1), 'RMTFS region')
@@ -108,7 +163,15 @@ def check_matrix(images):
                 nodes = Fdt(blob).nodes
                 paths = resources(nodes, active)
                 checked.add(item)
-                for p, k, v in ((paths['cpu_mpam'], 'status', b'disabled\0'),
+                for p, k, v in ((paths['gpio_mi_t1'], 'first-gpio', cells(47)),
+                                (paths['gpio_mi_t1'], 'mi-t1-gpio-2', bytes(12)),
+                                (paths['gpio_mi_t1'], 'clock-names', b't2\0'),
+                                (PINS + '/config', 'output-high', b''),
+                                (paths['adsp_sleepmon'], 'qcom,rproc-handle', cells(0)),
+                                (ADSP, 'status', b'disabled\0'),
+                                (paths['qti_dmof_scmi'], 'status', b'disabled\0'),
+                                (VENDOR, 'reg', cells(0x14)),
+                                (paths['cpu_mpam'], 'status', b'disabled\0'),
                                 (paths['mpam_msc_slc'], 'reg', bytes(8)),
                                 (paths['llcc_perfmon'], 'status', b'disabled\0'),
                                 (paths['msm_sharedmem'], 'reg', bytes(8)),
@@ -120,7 +183,7 @@ def check_matrix(images):
                         rejected += 1
                     else:
                         raise ValueError('missed mutated property ' + p + '/' + k)
-    require(len(checked) == 32 and rejected == 192, 'DT coverage')
+    require(len(checked) == 32 and rejected == 448, 'DT coverage')
     return {'checked': len(checked), 'rejected': rejected}
 
 
@@ -166,6 +229,11 @@ def main():
             require(all(name in parts['vendor_dlkm'] for parts in inventory.values()), name)
             meta, refs = module_info(Path(verified['modules'][name]['path']))
             require(meta['name'] == [name] and refs, name)
+            if name in IMPORTS:
+                require(IMPORTS[name] <= refs.keys(), 'missing imports for ' + name)
+            if name in MATCHES:
+                rodata = sections(Path(verified['modules'][name]['path'])).get('.rodata', b'')
+                require(MATCHES[name].encode() + b'\0' in rodata, 'platform match for ' + name)
             if name in ALIASES:
                 require('of:N*T*C' + ALIASES[name] in meta.get('alias', []), 'alias for ' + name)
     trials = []
