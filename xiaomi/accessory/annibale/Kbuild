@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Standalone review build. Not part of any product or module load plan.
+ccflags-y += -I$(srctree)/drivers/power/supply/mca-oss/include
+obj-m += mca_pwm_fan.o

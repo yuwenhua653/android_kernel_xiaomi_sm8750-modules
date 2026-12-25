@@ -55,7 +55,11 @@ static void adjust_readaround(void *data, unsigned int ra_pages, pgoff_t pgoff,
 static void adjust_readahead(void *data, struct readahead_control *ractl,
 			     unsigned long *max_pages)
 {
-	unsigned long pages = ractl->ra->ra_pages / 2;
+	unsigned long pages;
+
+	if (!ractl || !ractl->ra || !max_pages)
+		return;
+	pages = ractl->ra->ra_pages / 2;
 
 	if (pages && background_readahead())
 		*max_pages = min(*max_pages, pages);
@@ -65,7 +69,8 @@ static void limit_erofs_folios(void *data, struct readahead_control *ractl,
 			       struct file_ra_state *ra, int order, gfp_t *gfp,
 			       bool *bypass)
 {
-	if (READ_ONCE(ra_close_large_folio_enable) && ractl->mapping->host &&
+	if (READ_ONCE(ra_close_large_folio_enable) && bypass && ractl && ractl->mapping &&
+	    ractl->mapping->host && ractl->mapping->host->i_sb &&
 	    ractl->mapping->host->i_sb->s_magic == EROFS_SUPER_MAGIC_V1)
 		*bypass = true;
 }

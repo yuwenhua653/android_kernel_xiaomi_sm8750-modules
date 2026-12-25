@@ -14,7 +14,14 @@ shared build. Setting it to true enables the OS4 preference for file
 reclaim above 51,200 inactive file pages for a foreground task or the
 MIUI launcher. The swapon01 thread and kswapd do not take that branch.
 
+The shared stage uses the common policy. An explicit --os4-services
+stage writes the OS4 parameter into vendor_dlkm/lib/modules/modules.options
+for Android libmodprobe. A custom ROM loader must read that file to
+select the additional rule.
+
 The implementation uses the public Android vendor hook in vmscan.h.
+[Xiaomi byron-w-oss](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/3d7aea9f6afa76666a57c879de9d646059edb71f/drivers/xiaomi/scene_swappiness/scene_swappiness.c)
+corroborates the units and defaults.
 [Community notes on the two policy versions](https://github.com/klarnet2009/dada-closed-modules/tree/3c6328d3485aa7a630fe39af99f5a7d3e6e4f58e/reconstructed/scene_swappiness)
 were checked against the two Annibale references. Verify swap pressure
 and UI latency on the target before including this in release images.

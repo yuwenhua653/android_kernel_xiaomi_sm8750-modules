@@ -6,7 +6,7 @@ import copy
 import json
 from pathlib import Path
 
-from annibale_services import EARLY_SERVICES, LATE_SERVICES, SERVICE_DEPS
+from annibale_services import BUILD_ONLY, EARLY_SERVICES, LATE_SERVICES, OS4_SERVICES, SERVICE_DEPS
 
 
 PROFILE = 'annibale-oss-power'
@@ -70,7 +70,7 @@ SUPPLIERS = {
 }
 
 
-def extend(policy):
+def extend(policy, *, os4_services=False):
     if (policy.get('profile') != 'native-source-qualification'
             or policy.get('boot_mode') != 'normal' or policy.get('complete_device') is not False
             or policy.get('spu_profile') != 'annibale-sun-spss'
@@ -81,8 +81,9 @@ def extend(policy):
             or any(reference.get('stock_load_sha256', {}).get(part) != digest
                    for part, (_, _, digest) in STOCK_LISTS.items())):
         raise ValueError('unexpected HyperOS reference for the reviewed normal load lists')
-    additions = set(EARLY + LATE)
-    if ('oss_profile' in policy or additions.intersection(policy['roots'])
+    additions = set(EARLY + LATE) | OS4_SERVICES.keys() | BUILD_ONLY
+    if ('oss_profile' in policy or 'os4_services' in policy or
+            additions.intersection(policy['roots'])
             or any(o['name'].replace('-', '_') in additions for o in policy['ownership'])):
         raise ValueError('OSS module already selected or owned')
     result = copy.deepcopy(policy)
@@ -97,7 +98,7 @@ def extend(policy):
                              'vendor_dlkm': {'entries': 546, 'unique_modules': 384}},
         'hyperos_normal_load_lists': {p: {'entries': count, 'unique_modules': unique, 'sha256': digest}
                                      for p, (count, unique, digest) in STOCK_LISTS.items()},
-        'comparison': ('The added same-name vendor_boot and vendor_dlkm roots occur '
+        'comparison': ('The shared same-name vendor_boot and vendor_dlkm roots occur '
                        'in the corresponding normal modules.load in both references, after '
                        'removing the .ko suffix and normalizing hyphens to underscores.'),
         'charge_pump': {'reference_module': 'sc8581_sy6541', 'source_module': 'sc8581',
@@ -110,6 +111,14 @@ def extend(policy):
         result['ownership'].extend({'name': n, 'source': 'source-build', 'partition': partition,
                                     'reason': reasons.get(n, 'Reviewed normal placement in both Annibale load lists.')}
                                    for n in names)
+    if os4_services:
+        result['os4_services'] = True
+        result['reference']['oss_placement']['os4_only'] = dict(OS4_SERVICES)
+        result['roots'].extend(OS4_SERVICES)
+        result['ownership'].extend({
+            'name': name, 'source': 'source-build', 'partition': partition,
+            'reason': 'Selected only in the reviewed HyperOS 4 normal load list.'
+        } for name, partition in OS4_SERVICES.items())
     for consumer, (supplier, reason) in SUPPLIERS.items():
         rule = result['board_requires'].setdefault(consumer, {'modules': [], 'reason': ''})
         if supplier not in rule['modules']:
@@ -120,6 +129,8 @@ def extend(policy):
 
 def check_oss_plan(policy, modules, owners, board, builtins=()):
     if 'oss_profile' not in policy:
+        if 'os4_services' in policy:
+            raise ValueError('OS4 services require a reviewed OSS profile')
         return
     if policy['oss_profile'] != PROFILE:
         raise ValueError('unknown Annibale OSS profile')
@@ -145,8 +156,7 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
         for provider in providers:
             if provider not in modules.get(consumer, {}).get('depends', ()):
                 raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
-    if {'dynamic_readahead', 'millet_oem_cgroup'}.intersection(owners):
-        raise ValueError('unselected service in the shared AOSP and HyperOS plan')
+    check_service_placement(policy, owners, builtins)
     if owners.get('typec_analog_acc_dlkm') != 'vendor_dlkm':
         raise ValueError('typec_analog_acc_dlkm: OSS profile requires vendor_dlkm ownership')
     alternatives = {'aw882xx_dlkm', 'fs19xx_dlkm', 'cs35l43_dlkm', 'tas25xx_dlkm'}
@@ -155,6 +165,17 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
     for consumer, (supplier, _) in SUPPLIERS.items():
         if supplier not in board.get(consumer, ()):
             raise ValueError(f'{consumer}: missing OSS board supplier {supplier}')
+
+
+def check_service_placement(policy, owners, builtins=()):
+    extra = policy.get('os4_services', False)
+    reserved = set(OS4_SERVICES) | BUILD_ONLY
+    if type(extra) is not bool or reserved.intersection(builtins):
+        raise ValueError('invalid OS4 service selection or built-in conflict')
+    recorded = policy['reference']['oss_placement'].get('os4_only', {})
+    expected = OS4_SERVICES if extra else {}
+    if recorded != expected or any(owners.get(n) != expected.get(n) for n in reserved):
+        raise ValueError('missing, misplaced or unselected service in the ROM plan')
 
 
 def check_board_alias(policy, name, aliases):
@@ -169,8 +190,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--os4-services', action='store_true',
+                        help='add OS4-only early readahead and passive network accounting')
     args = parser.parse_args()
-    result = extend(json.loads(args.base.read_text()))
+    result = extend(json.loads(args.base.read_text()), os4_services=args.os4_services)
     with args.output.open('x', encoding='utf-8') as out:
         json.dump(result, out, indent=2)
         out.write('\n')

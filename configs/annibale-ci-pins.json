@@ -1,7 +1,7 @@
 {
   "kernel": {
     "repository": "yuwenhua653/android_kernel_xiaomi_sm8750",
-    "commit": "a67d0085ef38516e8c4c327cbc00bb65483c153d"
+    "commit": "8ac58e69b400524a5cfa0cdaa16670e32573e1a0"
   },
   "devicetrees": {
     "repository": "yuwenhua653/android_kernel_xiaomi_sm8750-devicetrees",

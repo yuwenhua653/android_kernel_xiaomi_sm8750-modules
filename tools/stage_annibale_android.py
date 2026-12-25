@@ -19,10 +19,19 @@ from check_annibale_audio_assets import check as check_assets
 from check_annibale_rom_paths import check_build_inputs, digest
 from annibale_power import check_config
 from plan_annibale_modules import PARTITIONS, module_name, resolve
-from prepare_annibale_oss_policy import check_board_alias
+from prepare_annibale_oss_policy import PROFILE, check_board_alias
 from verify_annibale_modules import module_info, sections, verify
 
 MOUNTS = {'vendor_boot': '', 'system_dlkm': 'system', 'vendor_dlkm': 'vendor'}
+
+
+def service_options(policy, partition, names):
+    if partition != 'vendor_dlkm' or not policy.get('os4_services'):
+        return ''
+    if (policy.get('oss_profile') != PROFILE or policy['os4_services'] is not True or
+            not {'scene_swappiness', 'miscore'}.issubset(names)):
+        raise ValueError('incomplete OS4 service plan')
+    return 'options scene_swappiness os4_foreground=1\n'
 
 
 def runtime_path(entry):
@@ -216,6 +225,10 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
                 for name in ('modules.alias', 'modules.softdep'):
                     shutil.copyfile(root / name, target / name)
                 (target / 'modules.load').write_text(''.join(Path(e['source']).name + '\n' for e in own))
+                options = service_options(policy, partition, plan['partitions'][partition])
+                if options:
+                    (target / 'modules.options').write_text(options)
+                    checked['module_options'] = options.splitlines()
                 checked['installed_module_count'] = len(own)
                 checked['runtime_directory'] = '/' + (MOUNTS[partition] + '/' if MOUNTS[partition] else '') + 'lib/modules'
                 report['partitions'][partition] = checked

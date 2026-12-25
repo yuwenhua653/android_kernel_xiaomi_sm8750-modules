@@ -15,7 +15,7 @@ modules requires both rebuilt modules.
   helped identify UID commands, the Binder status protocol and public
   function signatures. No alternate genksyms declarations, CRC overrides,
   copied private Binder structures or binary objects are required.
-- [Annibale kernel](https://github.com/yuwenhua653/android_kernel_xiaomi_sm8750/tree/a67d0085ef38516e8c4c327cbc00bb65483c153d)
+- [Annibale kernel](https://github.com/yuwenhua653/android_kernel_xiaomi_sm8750/tree/8ac58e69b400524a5cfa0cdaa16670e32573e1a0)
   provides the actual Binder headers, locking and tracepoint prototypes.
   The OS4 and AOSP reference modules both use Netlink protocol 31.
   The 64-bit command and event payloads are 80 and 144 bytes respectively.

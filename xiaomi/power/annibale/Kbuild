@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += xm_power.o
+obj-m += powersave.o
+obj-m += unionpower.o

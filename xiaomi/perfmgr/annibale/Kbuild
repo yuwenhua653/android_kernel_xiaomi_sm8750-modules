@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += perfmgr.o
+perfmgr-y := perfmgr_main.o perfmgr_vote.o perfmgr_gpu.o

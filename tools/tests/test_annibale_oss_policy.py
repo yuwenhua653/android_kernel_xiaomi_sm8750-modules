@@ -68,7 +68,7 @@ class OssPolicyTests(unittest.TestCase):
                 partial = {'depends': [dep for dep in providers if dep != provider]}
                 with self.assertRaisesRegex(ValueError, f'ELF dependency on {provider}'):
                     check_oss_plan(policy, dict(modules, **{name: partial}), owners, board)
-        for name in ('millet_oem_cgroup', 'dynamic_readahead'):
+        for name in ('millet_oem_cgroup', 'dynamic_readahead', 'miscore', 'perfmgr', 'mca_pwm_fan'):
             with self.assertRaisesRegex(ValueError, 'unselected service'):
                 check_oss_plan(policy, modules, dict(owners, **{name: 'vendor_boot'}), board)
         for alternate in ('aw882xx_dlkm', 'cs35l43_dlkm', 'fs19xx_dlkm', 'tas25xx_dlkm'):
@@ -101,6 +101,56 @@ class OssPolicyTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.TestCase):
+    def test_os4_service_opt_in_does_not_change_shared_plan(self):
+        from prepare_annibale_oss_policy import check_service_placement
+        for family in ('sia', 'tfa'):
+            path = ROOT / f'Documentation/xiaomi/annibale-spu-{family}-partitions.json'
+            base = json.loads(path.read_text())
+            common = extend(base)
+            extra = extend(base, os4_services=True)
+            only = {'miscore': 'vendor_dlkm', 'dynamic_readahead': 'vendor_boot'}
+            self.assertEqual(set(extra['roots']) - set(common['roots']), only.keys())
+            self.assertEqual(common, extend(base))
+            owners = {e['name']: e['partition'] for e in extra['ownership']}
+            check_service_placement(extra, owners)
+            for name in only:
+                wrong = dict(owners)
+                del wrong[name]
+                with self.assertRaisesRegex(ValueError, 'missing'):
+                    check_service_placement(extra, wrong)
+                with self.assertRaisesRegex(ValueError, 'built-in'):
+                    check_service_placement(extra, owners, {name})
+            with self.assertRaisesRegex(ValueError, 'unselected'):
+                check_service_placement(common, owners)
+            with self.assertRaisesRegex(ValueError, 'invalid'):
+                check_service_placement(dict(extra, os4_services='yes'), owners)
+
+    def test_os4_reclaim_option_is_vendor_only(self):
+        from stage_annibale_android import service_options
+        extra = {'oss_profile': PROFILE, 'os4_services': True}
+        selected = ['scene_swappiness', 'miscore']
+        self.assertEqual(service_options(extra, 'vendor_dlkm', selected),
+                         'options scene_swappiness os4_foreground=1\n')
+        for part in ('system_dlkm', 'vendor_boot'):
+            self.assertFalse(service_options(extra, part, selected))
+        self.assertFalse(service_options({'oss_profile': PROFILE}, 'vendor_dlkm', selected))
+        for subset in ([], selected[:1], selected[1:]):
+            with self.assertRaisesRegex(ValueError, 'incomplete'):
+                service_options(extra, 'vendor_dlkm', subset)
+
+    def test_power_limits_and_frame_policy(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'power'
+            src = Path(__file__).with_name('annibale_power_services.c')
+            for compiler in ('gcc', 'clang'):
+                with self.subTest(compiler=compiler):
+                    subprocess.run([compiler, '-std=c11', '-Wall', '-Werror', '-O2',
+                                    '-I', str(ROOT / 'xiaomi/power/annibale'),
+                                    str(src), '-o', str(exe)], check=True)
+                    subprocess.run([exe], check=True)
+
     def test_millet_wire_privacy_and_memory_policy(self):
         import subprocess
         import tempfile
