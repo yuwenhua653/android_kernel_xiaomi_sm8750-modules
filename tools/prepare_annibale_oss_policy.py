@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Extend the normal Annibale native plan with the paired OSS-power modules."""
+"""Extend the normal Annibale native plan with reviewed OSS board and service modules."""
 import argparse
 import copy
 import json
@@ -55,7 +55,23 @@ MCA = (
 PUMP_PATH = 'drivers/power/supply/mca-oss/mca_hardware_ic/charge_pump_ic/sc8581/sc8581.ko'
 # Both normal vendor_dlkm lists request these. Several dependencies are
 # DT or RPMsg relationships and do not appear in ELF symbol imports.
+# These are terminal readers/voters. Only the standard Qualcomm paths are
+# qualified here, without the OEM MIST callbacks or an older CPUSS driver.
+MONITORS = {
+    'qcom_cpuss_sleep_stats_v4': (),
+    'memlat': ('qcom_scmi_client', 'cpu_phys_log_map', 'qcom_dcvs', 'qcom_pmu_lib'),
+    'bwmon': ('qcom_dcvs', 'sched_walt'),
+}
+MONITOR_CONFLICTS = {'mist', 'qcom_cpuss_sleep_stats'}
+MONITOR_CONFIG = (
+    'QCOM_CPUSS_SLEEP_STATS_V4', 'QCOM_MEMLAT', 'QCOM_BWMON', 'QCOM_CPU_PHYS_LOG_MAP',
+    'QCOM_DCVS', 'QCOM_DCVS_FP', 'QCOM_PMU_LIB', 'QCOM_LLCC_PMU', 'SCHED_WALT',
+    'QTI_QCOM_SCMI_CLIENT', 'QTI_SCMI_VENDOR_PROTOCOL',
+)
 BOARD_LATE = {
+    'qcom_cpuss_sleep_stats_v4': 'The sole active CPUSS statistics window uses the v4 counter map.',
+    'memlat': 'Three Sun memory latency groups consume the CPU PMU and DCVS providers.',
+    'bwmon': 'Two enabled Sun bandwidth monitors share an IRQ and vote through DCVS.',
     'bcl_soc': 'The socd zone monitors battery depletion through PMIH010X.',
     'qti_qmi_sensor_v2': 'Seven modem QMI channels back the SDR and mmWave zones.',
     'qti_qmi_cdev': 'QMI cooling clients use the CDSP and modem services.',
@@ -69,6 +85,7 @@ BOARD_LATE = {
     'qti_userspace_cdev': 'The display-fps cooling maps use the userspace cooling device.',
 }
 BOARD_IMPORTS = {
+    **MONITORS,
     'qti_qmi_sensor_v2': ('qmi_helpers',),
     'qti_qmi_cdev': ('qmi_helpers',),
     'qcom_pon': ('reboot_mode',),
@@ -133,7 +150,7 @@ def extend(policy, *, os4_services=False):
         raise ValueError('OSS module already selected or owned')
     result = copy.deepcopy(policy)
     result['oss_profile'] = PROFILE
-    result['scope'] += '; source-built early services, fingerprint, camera, audio and full MCA subset; runtime unverified'
+    result['scope'] += '; source-built early services, fingerprint, camera, audio and full MCA subset, CPUSS v4 and DCVS monitors; runtime unverified'
     result['reference']['oss_placement'] = {
         'repository': 'xiaomi-annibale/android_device_xiaomi_annibale-kernel',
         'commit': 'df318c6b1c81e17d4fdc0fc9333c00c4d90e928a',
@@ -172,6 +189,36 @@ def extend(policy, *, os4_services=False):
     return result
 
 
+def check_monitor_config(policy, config):
+    """Apply only to the common and OS4 OSS plans, never to native or SPU-only stages."""
+    if policy.get('oss_profile') != PROFILE:
+        return
+    lines = config.splitlines()
+    for symbol in MONITOR_CONFIG:
+        key = 'CONFIG_' + symbol + '='
+        if [row for row in lines if row.startswith(key)] != [key + 'm']:
+            raise ValueError(f'expected modular monitor configuration {key}m')
+    if 'CONFIG_QCOM_CPUSS_SLEEP_STATS=y' in lines:
+        raise ValueError('conflicting built-in legacy CPUSS statistics driver')
+
+
+def check_monitor_plan(modules, owners, builtins):
+    if (MONITOR_CONFLICTS & owners.keys() or
+            (MONITOR_CONFLICTS | MONITORS.keys()).intersection(builtins)):
+        raise ValueError('conflicting monitor provider')
+    for name, providers in MONITORS.items():
+        if owners.get(name) != 'vendor_dlkm' or any(owners.get(p) != 'vendor_boot' for p in providers):
+            raise ValueError('unexpected monitor or early provider placement: ' + name)
+        entry = modules.get(name, {})
+        soft = ['pre: qcom_scmi_client'] if name == 'memlat' else []
+        if sorted(entry.get('depends', ())) != sorted(providers) or entry.get('softdep') != soft:
+            raise ValueError('unexpected monitor dependencies: ' + name)
+        subdir = 'dcvs/' if name in ('memlat', 'bwmon') else ''
+        expected = '/drivers/soc/qcom/' + subdir + name + '.ko'
+        if not Path(entry.get('path', '')).as_posix().endswith(expected):
+            raise ValueError('unexpected monitor source: ' + name)
+
+
 def check_oss_plan(policy, modules, owners, board, builtins=()):
     if 'oss_profile' not in policy:
         if 'os4_services' in policy:
@@ -201,6 +248,7 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
         for provider in providers:
             if provider not in modules.get(consumer, {}).get('depends', ()):
                 raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
+    check_monitor_plan(modules, owners, builtins)
     check_service_placement(policy, owners, builtins)
     if owners.get('typec_analog_acc_dlkm') != 'vendor_dlkm':
         raise ValueError('typec_analog_acc_dlkm: OSS profile requires vendor_dlkm ownership')

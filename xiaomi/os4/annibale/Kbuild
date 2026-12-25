@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += perf_actuator.o plat_common.o rtg.o vip_sched.o xr_qi.o xr_qs.o
+obj-m += mi_game.o mi_wq_dynamic_priority.o mi_reclaim.o

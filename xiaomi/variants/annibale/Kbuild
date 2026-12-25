@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Isolated external build. These variants have no verified annibale binding.
+obj-m += rsmc_driver.o stm_nfc_i2c.o stm_st54se_gpio.o
+rsmc_driver-y := rsmc/rsmc_chiptype_select.o rsmc/x801/rsmc_start_x801.o \
+                 rsmc/x801/rsmc_msg_loop_x801.o rsmc/x801/rsmc_spi_x801.o \
+                 rsmc/x801/rsmc_device_x801.o rsmc/x801/rsmc_stdlib_s.o
+stm_nfc_i2c-y := nfc/st21nfc.o
+stm_st54se_gpio-y := nfc/st54spi_gpio.o
+ccflags-y += -I$(src)/../../../qcom/opensource/securemsm-kernel/include/linux
+ccflags-y += -DNFC_SECURE_PERIPHERAL_ENABLED
+
+# Read-only diagnostics, deliberately no driver binding or write commands.
+obj-m += sc8581_sy6541.o ufs_ffu.o

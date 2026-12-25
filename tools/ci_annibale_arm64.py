@@ -99,7 +99,7 @@ def main():
     # Run the production C lifecycle and rollback harnesses before compiling.
     tests = ("candidates", "diagnostics", "fan_review", "kgsl", "mi_perf_memory",
              "miscore", "mitee", "rss_monitor", "mi_power", "memory_info", "io_monitor",
-             "dump_binder")
+             "dump_binder", "optional", "os4_sched", "aosp_sched", "variants")
     run(["python3", "-B", "-m", "unittest", "-v",
          *(f"tools/tests/test_annibale_{name}.py" for name in tests)], cwd=modules)
     out = workspace / "out"
@@ -142,6 +142,20 @@ def main():
         raise ValueError("module qualification did not pass")
     report = json.loads((stage / "verification.json").read_text())
     verify_oss_profile(out / "kernel", report)
+    # Build the reviewed trusted-environment source in a separate temporary
+    # directory. Package only the resulting report, never the candidate ELF.
+    from qualify_annibale_mitee import REVISION
+    trusted = toolchain(toolroot, {
+        "name": "mitee-probe", "revision": REVISION,
+        "repo": "https://github.com/klarnet2009/dada-closed-modules.git",
+        "subdir": "ported/mitee_dlkm",
+    })
+    probe_env = dict(env)
+    probe_env["PATH"] = os.pathsep.join([env["KERNEL_TOOLS_BIN"], env["CLANG_BIN"], env["PATH"]])
+    probe_report = out / "mitee-abi.json"
+    run(["python3", "-B", modules / "tools/qualify_annibale_mitee.py",
+         "--kernel", kernel, "--kernel-out", out / "kernel", "--source", trusted,
+         "--pinned-pairs", "--report", probe_report, "--jobs", str(args.jobs)], env=probe_env)
     stock = json.loads((modules / "configs/annibale-os406-stock-module-names.json").read_text())
     from annibale_vendor_coverage import REFERENCE
     inventory = json.loads((modules / "configs" / REFERENCE).read_text())
@@ -167,6 +181,7 @@ def main():
     destination.mkdir(exist_ok=True)
     target = destination / "annibale-oss-ARM64-NOT-FLASHABLE.zip"
     selected = {out / "provenance.json": "provenance.json", coverage_path: "source-coverage.json"}
+    selected[probe_report] = "mitee-abi.json"
     for rel in (".config", "Module.symvers", "modules.order", "modules.builtin",
                 "modules.builtin.modinfo", "include/generated/autoconf.h",
                 "include/config/kernel.release", "vmlinux", "arch/arm64/boot/Image"):

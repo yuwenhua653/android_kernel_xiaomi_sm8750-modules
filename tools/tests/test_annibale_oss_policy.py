@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from annibale_services import EARLY_SERVICES, LATE_SERVICES, SERVICE_DEPS
-from prepare_annibale_oss_policy import BOARD_IMPORTS, BOARD_LATE, SUPPLIERS
+from prepare_annibale_oss_policy import BOARD_IMPORTS, BOARD_LATE, MONITORS, SUPPLIERS
 from prepare_annibale_oss_policy import EARLY, MCA, PROFILE, PUMP_PATH, check_board_alias, check_oss_plan, extend
 from prepare_annibale_sla_policy import extend as extend_sla
 
@@ -64,6 +64,10 @@ class OssPolicyTests(unittest.TestCase):
         dependencies.update(SERVICE_DEPS)
         dependencies.update(BOARD_IMPORTS)
         modules.update({name: {'depends': providers} for name, providers in dependencies.items()})
+        for name in MONITORS:
+            subdir = 'dcvs/' if name in ('memlat', 'bwmon') else ''
+            modules[name]['path'] = '/out/drivers/soc/qcom/' + subdir + name + '.ko'
+            modules[name]['softdep'] = ['pre: qcom_scmi_client'] if name == 'memlat' else []
         check_oss_plan(policy, modules, owners, board)
         for name, providers in dependencies.items():
             for provider in providers:

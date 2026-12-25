@@ -19,7 +19,7 @@ from check_annibale_audio_assets import check as check_assets
 from check_annibale_rom_paths import check_build_inputs, digest
 from annibale_power import check_config
 from plan_annibale_modules import PARTITIONS, module_name, resolve
-from prepare_annibale_oss_policy import PROFILE, check_board_alias
+from prepare_annibale_oss_policy import PROFILE, check_board_alias, check_monitor_config
 from verify_annibale_modules import module_info, sections, verify
 
 MOUNTS = {'vendor_boot': '', 'system_dlkm': 'system', 'vendor_dlkm': 'vendor'}
@@ -140,7 +140,9 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
         raise ValueError('stale/unrecorded modules.builtin')
     verification = verify(kout, external)
     policy = json.loads(policy_path.read_text())
-    check_config(policy, (kout / '.config').read_text())
+    config = (kout / '.config').read_text()
+    check_config(policy, config)
+    check_monitor_config(policy, config)
     plan = resolve(verification, policy,
                    {module_name(Path(n).stem) for n in builtin.read_text().splitlines()})
     if plan.get('audio_variant') not in ('tfa', 'sia'):

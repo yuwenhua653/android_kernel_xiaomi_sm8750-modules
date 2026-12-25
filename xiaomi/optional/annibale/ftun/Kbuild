@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += ftun.o
+ftun-y := ftun_main.o ftun_sw.o ftun_proc.o ftun_strp.o

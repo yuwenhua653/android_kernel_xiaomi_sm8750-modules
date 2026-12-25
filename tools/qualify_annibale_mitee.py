@@ -85,17 +85,42 @@ def check_reference(path, imports):
             'additional_imports': sorted(imports.keys() - required.keys())}
 
 
+# Same 187 sorted symbol/CRC pairs from the two independently pinned references.
+# This is a comparison after strict MODPOST, never an input to Kbuild.
+PAIR_SHA256 = 'ac7c89daf07592bc5343a23ee18c5344a2f5bfbce2ee58aa8a3edf3164b1142a'
+
+
+def check_pinned_pairs(imports):
+    required = {sym: crc for sym, crc in imports.items() if sym != '__sw_hweight32'}
+    encoded = json.dumps(required, sort_keys=True).encode()
+    if len(required) != 187 or hashlib.sha256(encoded).hexdigest() != PAIR_SHA256:
+        raise ValueError('MiTEE imported symbol/CRC digest mismatch')
+    return {'matching_imports': len(required), 'matching_exports': len(EXPORTS),
+            'additional_imports': sorted(imports.keys() - required.keys()),
+            'reference_pairs_sha256': PAIR_SHA256}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('source', 'kernel', 'kernel-out', 'hyperos4', 'aosp', 'report'):
+    for name in ('source', 'kernel', 'kernel-out', 'report'):
         parser.add_argument('--' + name, required=True, type=Path)
+    parser.add_argument('--pinned-pairs', action='store_true',
+                        help='use the two reference ABI digests for public CI')
+    parser.add_argument('--hyperos4', type=Path)
+    parser.add_argument('--aosp', type=Path)
     parser.add_argument('--jobs', type=int, choices=range(1, 10), default=2)
     args = parser.parse_args()
     for key in ('KBUILD_MODPOST_WARN', 'KBUILD_MODPOST_NOFINAL', 'KBUILD_EXTRA_SYMBOLS',
                 'KBUILD_MIXED_TREE', 'KBUILD_MODPOST_ALLOW_MISSING_NAMESPACE_IMPORTS'):
         if os.environ.get(key):
             parser.error('unset ' + key)
-    validate_refs(args)
+    if args.pinned_pairs:
+        if args.hyperos4 or args.aosp:
+            parser.error('select either the pinned pair digest or both original ELFs')
+    else:
+        if not (args.hyperos4 and args.aosp):
+            parser.error('both reference ELFs are required')
+        validate_refs(args)
     files = read_sources(args.source)
     out = args.kernel_out.resolve()
     with tempfile.TemporaryDirectory(prefix='annibale-mitee-') as tmp:
@@ -113,8 +138,10 @@ def main():
         report = {'release': result['release'], 'revision': REVISION, 'source_sha256': SOURCE_SHA256,
                   'scope': 'isolated compile and symbol comparison only', 'flash_ready': False,
                   'hardware_verified': False, 'providers': sorted(PROVIDERS), 'imports': len(imports),
-                  'hyperos4': check_reference(args.hyperos4, imports),
-                  'aosp': check_reference(args.aosp, imports)}
+                  'mode': 'pairs' if args.pinned_pairs else 'reference-elf'}
+        for name in REF_SHA:
+            report[name] = (check_pinned_pairs(imports) if args.pinned_pairs else
+                            check_reference(getattr(args, name), imports))
     with args.report.open('x') as f:
         json.dump(report, f, sort_keys=True, indent=2)
         f.write('\n')
