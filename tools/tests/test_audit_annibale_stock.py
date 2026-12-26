@@ -54,6 +54,16 @@ class StockAuditTests(unittest.TestCase):
     def run_audit(self):
         return audit(self.stock, self.kernel)
 
+    def test_symbol_string_table_type(self):
+        p = self.stock / 'provider.ko'
+        module(p, 'provider', provided={'test_api': 0x1234})
+        blob = bytearray(p.read_bytes())
+        start = struct.unpack_from('<Q', blob, 40)[0]
+        struct.pack_into('<I', blob, start + 4 * 64 + 4, 1)
+        p.write_bytes(blob)
+        with self.assertRaisesRegex(ValueError, 'string table'):
+            exports(p)
+
     def test_release_difference_not_itself_a_blocker(self):
         r = self.run_audit()
         self.assertEqual(r['status'], 'no_detected_abi_blocker')

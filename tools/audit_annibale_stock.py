@@ -12,17 +12,24 @@ import hashlib
 import json
 from pathlib import Path
 import struct
-from verify_annibale_modules import module_info, read_symvers, sections
+from verify_annibale_modules import elf_data, module_info, read_sections, read_symvers
 
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def exports(path):
     """Read actual __crc_* exports, never guess them from consumer imports."""
-    parts = sections(path)
-    raw = path.read_bytes()
+    with elf_data(path) as raw:
+        return read_exports(path, raw)
+
+
+def read_exports(path, raw):
+    # Keep only the section-name strings in memory. Use the validated offsets
+    # of the linked symbol and CRC tables directly from the same mapping.
+    read_sections(path, raw, set())
     head = struct.unpack_from('<16sHHIQQQIHHHHHH', raw)
     headers = [struct.unpack_from('<IIQQQQIIQQ', raw, head[6] + i * 64)
                for i in range(head[12])]
@@ -42,7 +49,10 @@ def exports(path):
         found = True
         if h[9] != 24 or h[5] % 24 or h[6] >= len(headers):
             raise ValueError(f'{path}: invalid symbol table')
-        strings = parts[names[h[6]]]
+        strtab = headers[h[6]]
+        if strtab[1] != 3:
+            raise ValueError(f'{path}: symbol table does not link to a string table')
+        strings = raw[strtab[4]:strtab[4] + strtab[5]]
         for pos in range(h[4], h[4] + h[5], 24):
             name, _, _, index, value, _ = struct.unpack_from('<IBBHQQ', raw, pos)
             name = cstring(strings, name)
@@ -56,10 +66,10 @@ def exports(path):
             else:
                 if index >= len(headers) or not names[index].startswith('__kcrctab'):
                     raise ValueError(f'{path}: unexpected CRC section for {symbol}')
-                section = parts[names[index]]
-                if value + 4 > len(section):
+                section = headers[index]
+                if section[1] == 8 or value + 4 > section[5]:
                     raise ValueError(f'{path}: truncated CRC for {symbol}')
-                crc, = struct.unpack_from('<I', section, value)
+                crc, = struct.unpack_from('<I', raw, section[4] + value)
             if crc > 0xffffffff or symbol in crcs:
                 raise ValueError(f'{path}: invalid/duplicate export CRC for {symbol}')
             crcs[symbol] = crc

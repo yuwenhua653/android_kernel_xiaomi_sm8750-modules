@@ -3,7 +3,9 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -19,7 +21,7 @@ class TestIsolated(unittest.TestCase):
         inventory = verify_inventory(json.loads((ROOT / 'configs' / REFERENCE).read_bytes()))
         self.assertEqual(set(GROUPS), set(REASONS))
         trial_names = {n for members in GROUPS.values() for n in members}
-        self.assertEqual(len(trial_names), 53)
+        self.assertEqual(len(trial_names), 56)
         for ref in inventory.values():
             self.assertTrue(all(n in ref[placement(n)] for n in trial_names))
         for family in ('tfa', 'sia'):
@@ -67,6 +69,59 @@ class TestIsolated(unittest.TestCase):
             bad['partitions'][part] = [pmic]
             with self.assertRaises(ValueError):
                 check_extension(base, bad, 'pmic')
+
+    def test_preserve_multicall_names(self):
+        from qualify_annibale_isolated import stage_trial
+        with tempfile.TemporaryDirectory() as folder, patch('qualify_annibale_isolated.stage') as run:
+            root = Path(folder)
+            depmod, strip = root / 'depmod', root / 'llvm-strip'
+            try:
+                depmod.symlink_to('kmod')
+                strip.symlink_to('llvm-objcopy')
+            except (NotImplementedError, OSError):
+                self.skipTest('host cannot create symlinks')
+            stage_trial('kernel', 'external', 'spec', 'out', depmod, strip, None)
+            run.assert_called_once_with('kernel', 'external', 'spec', 'out',
+                                        depmod.absolute(), strip.absolute(), trial_cache=None)
+
+    def test_trial_profiles_stable_order(self):
+        from qualify_annibale_isolated import run_trials
+        with patch('qualify_annibale_isolated.run_profile', side_effect=lambda *spec: [spec[-2:]]):
+            profiles, hits = run_trials(*([None] * 7))
+            self.assertEqual(profiles, [('tfa', False), ('tfa', True), ('sia', False), ('sia', True)])
+            self.assertEqual(hits, 0)
+
+    def test_trial_strip_cache(self):
+        from stage_annibale_android import TrialStripCache
+
+        def strip(args, check):
+            self.assertTrue(check)
+            Path(args[-2]).write_bytes(b'result')
+
+        with tempfile.TemporaryDirectory() as folder, patch('stage_annibale_android.subprocess.run',
+                                                          side_effect=strip) as command:
+            root = Path(folder)
+            cache = TrialStripCache()
+            for index, (tool, source, src_hash, tool_hash) in enumerate((
+                    ('llvm-strip', 'a.ko', 'one', 'a'), ('llvm-strip', 'a.ko', 'one', 'a'),
+                    ('llvm-strip', 'a.ko', 'two', 'a'), ('llvm-strip', 'a.ko', 'one', 'b'),
+                    ('strip', 'a.ko', 'one', 'a'), ('llvm-strip', 'b.ko', 'one', 'a'))):
+                dest = root / str(index)
+                cache.install(Path(tool), Path(source), dest, src_hash, tool_hash)
+                self.assertEqual(dest.read_bytes(), b'result')
+                dest.write_bytes(b'changed')
+            self.assertEqual(command.call_count, 5)
+            self.assertEqual(cache.hits, 1)
+
+    def test_reject_early_trial_in_late_partition(self):
+        base = {'partitions': {'vendor_boot': [], 'vendor_dlkm': []}}
+        wrong = {'partitions': {'vendor_boot': [], 'vendor_dlkm': list(GROUPS['clocks'])},
+                 'ordering_edges': []}
+        with self.assertRaises(ValueError):
+            check_extension(base, wrong, 'clocks')
+        right = {'partitions': {'vendor_boot': ['clk_dummy'], 'vendor_dlkm': ['debugcc_sun']},
+                 'ordering_edges': [{'before': 'clk_dummy', 'after': 'debugcc_sun'}]}
+        check_extension(base, right, 'clocks')
 
     def test_aliases(self):
         for name, kinds, extra in (

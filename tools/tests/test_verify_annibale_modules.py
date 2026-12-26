@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verify_annibale_modules import module_info, verify
+from verify_annibale_modules import module_info, sections, verify
 
 
 def elf_module(path, name, crc=0x12345678, release='6.6.test', depends='', machine=183, extra_info='',
@@ -47,6 +47,34 @@ class QualificationTests(unittest.TestCase):
         (self.stage / 'modules.order').write_text(str(self.stage / 'consumer.o') + '\n')
         elf_module(self.kernel / 'provider.ko', 'provider')
         elf_module(self.stage / 'consumer.ko', 'consumer', depends='provider')
+
+    def test_selective_sections_are_identical_and_owned(self):
+        p = self.root / 'probe.ko'
+        elf_module(p, 'probe')
+        entire = sections(p)
+        selected = sections(p, {'.modinfo', '__versions', '.BTF'})
+        p.unlink()
+        self.assertEqual(selected, {k: entire[k] for k in ('.modinfo', '__versions')})
+        self.assertTrue(all(isinstance(item, bytes) for item in selected.values()))
+
+    def test_validate_unrequested_extents_and_names(self):
+        p = self.root / 'probe.ko'
+        elf_module(p, 'probe')
+        original = p.read_bytes()
+        table = struct.unpack_from('<Q', original, 40)[0]
+        for offset, fmt, value in ((24, '<Q', len(original) + 1), (0, '<I', 1)):
+            data = bytearray(original)
+            struct.pack_into(fmt, data, table + 3 * 64 + offset, value)
+            p.write_bytes(data)
+            with self.assertRaises(ValueError):
+                sections(p, {'.modinfo'})
+
+    def test_empty_input_never_mapped(self):
+        p = self.root / 'probe.ko'
+        for size in (0, 1, 63):
+            p.write_bytes(bytes(size))
+            with self.assertRaises(ValueError):
+                sections(p)
 
     def test_valid_and_stale_files_ignored(self):
         (self.stage / 'stale.ko').write_bytes(b'not a module')

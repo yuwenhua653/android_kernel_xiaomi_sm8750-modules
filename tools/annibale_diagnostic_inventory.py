@@ -34,7 +34,19 @@ RDBG = {f'/soc/qcom,smp2p_interrupt_rdbg_{num}_{direction}':
         (f'qcom,smp2p-interrupt-rdbg-{num}-{direction}',
          f'/soc/qcom,smp2p-{dsp}/qcom,smp2p-rdbg{num}-{direction}')
         for num, dsp in ((2, 'adsp'), (5, 'cdsp')) for direction in ('in', 'out')}
+# These three consumers are identity-only checks. Neither inspect buffers nor
+# exercise logging, domain mappings, firmware or a test device.
+IOMMU_PARENT = '/soc/iommu_test_device'
+USECASES = ('apps', 'apps_fastmap', 'apps_atomic', 'apps_dma', 'apps_secure', 'kgsl', 'kgsl_dma')
+IDENTITIES = {
+    'bootmonitor': {'xiaomi,bootmonitor_pmsg': ['/soc/bootmonitor_pmsg@0xa3500000']},
+    'tz_log_dlkm': {'qcom,tz-log': ['/soc/tz-log@14680720']},
+    'qcom_iommu_debug': {'qcom,iommu-debug-test': [IOMMU_PARENT],
+                         'qcom,iommu-debug-usecase': [f'{IOMMU_PARENT}/usecase{i}_{kind}'
+                                                      for i, kind in enumerate(USECASES)]},
+}
 EXPECTED = {
+    **IDENTITIES,
     'cpucp_log': {'qcom,cpucp-log': LOG_PATHS[:1], 'qcom,pdp-log': LOG_PATHS[1:]},
     'dcc_v2': {'qcom,dcc-v2': [DCC]},
     'debugcc_sun': {'qcom,sun-debugcc': [CC]},
@@ -124,6 +136,9 @@ def check_diagnostics(nodes):
             if nodes[path].get(prop) != value:
                 raise ValueError('incorrect diagnostic resource: ' + path + '/' + prop)
     wanted = {c.encode(): set(paths) for table in EXPECTED.values() for c, paths in table.items()}
+    for paths in wanted.values():
+        for path in paths:
+            enabled(path)
     wanted[b'qcom,msm-imem-gpu-dump-skip'] = {IMEM}
     for path, props in nodes.items():
         if path.startswith(GLINK + '/'):
@@ -141,6 +156,7 @@ def check_diagnostics(nodes):
         raise ValueError('missing diagnostic binding')
     return {'bindings': {name: sorted({p for paths in table.values() for p in paths})
                          for name, table in EXPECTED.items()},
+            'identity_only': sorted(IDENTITIES),
             'glink_probe_children': 0, 'gxclkctl_clock_cells': 'missing', 'runtime_validated': False}
 
 

@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from annibale_aux_inventory import BINDINGS, check_aux, check_aux_aliases, check_aux_rejections
-from annibale_diagnostic_inventory import EXPECTED, check_diagnostics, check_diagnostic_rejections
+from annibale_diagnostic_inventory import EXPECTED, IDENTITIES, check_diagnostics, check_diagnostic_rejections
 from annibale_native_dt import read_profile
 from annibale_of_tables import table_symbols
 import annibale_trace_endpoints as endpoints
@@ -21,8 +21,8 @@ from annibale_vendor_coverage import REFERENCE, verify_inventory
 from audit_annibale_oss_stage import verify_files
 from plan_annibale_modules import PARTITIONS, module_name, resolve
 from prepare_annibale_oss_policy import extend
-from stage_annibale_android import stage
-from verify_annibale_modules import module_info, sections
+from stage_annibale_android import TrialStripCache, stage
+from verify_annibale_modules import module_info, sections, verify
 
 EARLY_TRIAL = frozenset(('clk_dummy', 'dcc_v2'))
 TRACE = ('clk_scmi', 'coresight', 'coresight_csr', 'coresight_funnel',
@@ -49,6 +49,9 @@ GROUPS = {
     'dump': ('dcc_v2', 'mi_trace', 'dump_display'),
     'clocks': ('clk_dummy', 'debugcc_sun'),
     'gpu_dump': ('gpu_dump_skip_cdev',),
+    'pmsg': ('bootmonitor',),
+    'iommu_inventory': ('qcom_iommu_debug',),
+    'tz_inventory': ('tz_log_dlkm',),
     'qce': ('sps_drv', 'qce50_dlkm', 'qcedev_mod_dlkm'),
 }
 REASONS = {
@@ -71,6 +74,9 @@ REASONS = {
     'dump': 'Probe can initialize SRAM, reserved memory and trace hooks.',
     'clocks': 'The gxclkctl provider lacks #clock-cells. Do not infer a usable clock from its phandle.',
     'gpu_dump': 'The cooling device may update persistent SDAM and IMEM state. Never loaded here.',
+    'pmsg': 'Only match the boot monitor binding and prerequisite. No log content read.',
+    'iommu_inventory': 'Identity and install plan only. No test, domain operation or device access.',
+    'tz_inventory': 'Identity and install plan only. No firmware or buffer access.',
 }
 
 
@@ -98,6 +104,7 @@ ORDER = {
     'charger_ulog_glink': ('qcom_glink_smem', 'qcom_q6v5_pas'),
     'cpucp_log': ('qcom_cpucp', 'qcom_scmi_vendor'),
     'rdbg': ('smp2p',),
+    'qcom_iommu_debug': ('arm_smmu',),
     'gpu_dump_skip_cdev': ('spmi_pmic_arb', 'qcom_spmi_pmic', 'nvmem_qcom_spmi_sdam'),
     'debugcc_sun': ('clk_rpmh', 'cambistmclkcc_sun', 'camcc_sun', 'dispcc_sun',
                     'evacc_sun', 'gcc_sun', 'gpucc_sun', 'tcsrcc_sun', 'videocc_sun'),
@@ -240,6 +247,9 @@ PLATFORM_ONLY = {
 
 
 def check_extra_aliases(name, aliases):
+    if name in IDENTITIES:
+        require(not aliases, 'unexpected exported alias for ' + name)
+        return
     if name in endpoints.ALIASES:
         endpoints.check_endpoint_aliases(name, aliases)
         return
@@ -340,6 +350,47 @@ def check_extension(normal, trial, group):
                 'incorrect load order: ' + src + ' -> ' + dst)
 
 
+def stage_trial(kout, external, spec, out, depmod, strip, cache):
+    # Both may be symlinks to multicall programs (kmod and llvm-objcopy).
+    # Preserve argv[0] so the intended mode is selected.
+    return stage(kout, external, spec, out, depmod.absolute(), strip.absolute(), trial_cache=cache)
+
+
+def run_profile(root, kout, external, verified, builtins, depmod, strip, cache, family, os4):
+    path = root / 'Documentation/xiaomi' / ('annibale-spu-' + family + '-partitions.json')
+    base = extend(json.loads(path.read_bytes()), os4_services=os4)
+    normal = resolve(verified, base, builtins)
+    trials = []
+    for group in GROUPS:
+        policy = trial_policy(base, group)
+        plan = resolve(verified, policy, builtins)
+        check_extension(normal, plan, group)
+        with tempfile.TemporaryDirectory(prefix='annibale-isolated-') as folder:
+            spec = Path(folder) / 'trial.json'
+            spec.write_text(json.dumps(policy))
+            out = Path(folder) / 'stage'
+            report = stage_trial(kout, external, spec, out, depmod, strip, cache)
+            require(not report['flashable'] and not report['complete_device'], 'unexpected output')
+            files = verify_files(out, report, plan, verified['vermagic'])
+            print(f"{family} {'os4' if os4 else 'common'} {group}: {len(files)} files checked",
+                  file=sys.stderr, flush=True)
+            trials.append({'family': family, 'os4': os4, 'group': group, 'count': len(files)})
+    return trials
+
+
+def run_trials(root, kout, external, verified, builtins, depmod, strip):
+    # Serial profiles avoid several simultaneous strip processes on large
+    # WLAN modules. Re-run the ELF, dependency and installed-file checks for
+    # each independent temporary stage, including on a cache hit.
+    cache = TrialStripCache()
+    trials = []
+    for family in ('tfa', 'sia'):
+        for os4 in (False, True):
+            trials.extend(run_profile(root, kout, external, verified, builtins, depmod, strip,
+                                      cache, family, os4))
+    return trials, cache.hits
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ('kernel-out', 'module-stage', 'dt-images', 'devicetrees', 'depmod', 'strip'):
@@ -356,6 +407,7 @@ def main():
     external = args.module_stage.resolve()
     builtins = {module_name(Path(n).stem) for n in (kout / 'modules.builtin').read_text().splitlines()}
     verified = json.loads((external / 'verification.json').read_bytes())
+    require(verify(kout, external) == verified, 'different module or symbol inventory')
     inventory = verify_inventory(json.loads((root / 'configs' / REFERENCE).read_bytes()))
     for name in sorted({n for members in GROUPS.values() for n in members}):
         require(all(name in parts[placement(name)] for parts in inventory.values()), name)
@@ -369,27 +421,10 @@ def main():
             require(set(PLATFORM_ONLY[name]) <= tables.keys(), 'platform match table for ' + name)
         if name in ALIASES:
             require('of:N*T*C' + ALIASES[name] in meta.get('alias', []), 'alias for ' + name)
-    trials = []
-    for family in ('tfa', 'sia'):
-        path = root / 'Documentation/xiaomi' / ('annibale-spu-' + family + '-partitions.json')
-        for os4 in (False, True):
-            base = extend(json.loads(path.read_bytes()), os4_services=os4)
-            normal = resolve(verified, base, builtins)
-            for group in GROUPS:
-                policy = trial_policy(base, group)
-                plan = resolve(verified, policy, builtins)
-                check_extension(normal, plan, group)
-                with tempfile.TemporaryDirectory(prefix='annibale-isolated-') as folder:
-                    spec = Path(folder) / 'trial.json'
-                    spec.write_text(json.dumps(policy))
-                    out = Path(folder) / 'stage'
-                    report = stage(kout, external, spec, out, args.depmod.resolve(), args.strip.resolve())
-                    require(not report['flashable'] and not report['complete_device'], 'unexpected output')
-                    files = verify_files(out, report, plan, verified['vermagic'])
-                    trials.append({'family': family, 'os4': os4, 'group': group, 'count': len(files)})
+    trials, hits = run_trials(root, kout, external, verified, builtins, args.depmod, args.strip)
     print(json.dumps({'dt': dt, 'trials': trials, 'release': verified['release'],
                       'trace_driver_ids_checked': args.kernel_source is not None,
-                      'early_trial_only': sorted(EARLY_TRIAL),
+                      'reused_strip_results': hits, 'early_trial_only': sorted(EARLY_TRIAL),
                       'excluded_from_normal': GROUPS, 'limitations': REASONS,
                       'flashable': False, 'runtime_verified': False}, indent=2))
 

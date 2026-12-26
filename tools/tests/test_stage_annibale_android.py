@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from stage_annibale_android import loader, validate_dep, write_make_example
+from stage_annibale_android import loader, signed_module, validate_dep, write_make_example
 
 
 class NativeLoaderTests(unittest.TestCase):
@@ -65,6 +65,13 @@ mkdir -p "$FAKE_SYS/$name"
         result = subprocess.run(['/bin/sh', str(script)], env=env, capture_output=True, text=True)
         calls = self.log.read_text().splitlines() if self.log.exists() else []
         return result, calls
+
+    def test_signature_marker_must_be_at_end(self):
+        path = self.root / 'probe.ko'
+        marker = b'~Module signature appended~\n'
+        for payload in (b'', b'abc', marker[:-1], marker + b'trailing', marker, bytes(4096) + marker):
+            path.write_bytes(payload)
+            self.assertEqual(signed_module(path), payload.endswith(marker))
 
     def test_success_is_ordered_and_ready_last(self):
         result, calls = self.run_loader()

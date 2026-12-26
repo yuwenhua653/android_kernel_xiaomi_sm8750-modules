@@ -6,6 +6,8 @@ This verifies same-build symbol CRCs/dependencies, not Android KMI allowlists,
 stock-module compatibility, trusted signatures, driver probe or hardware.
 """
 import argparse
+from contextlib import contextmanager
+import mmap
 from graphlib import CycleError, TopologicalSorter
 import hashlib
 import json
@@ -13,8 +15,24 @@ from pathlib import Path
 import struct
 
 
-def sections(path):
-    data = path.read_bytes()
+@contextmanager
+def elf_data(path):
+    # Unstripped WLAN modules can contain hundreds of MiB of DWARF. Avoid
+    # copying the entire object in each worker to read a few metadata sections.
+    with path.open('rb') as stream:
+        if stream.seek(0, 2) < 64:
+            raise ValueError(f'{path}: truncated ELF header')
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            yield data
+
+
+def sections(path, wanted=None):
+    with elf_data(path) as data:
+        return read_sections(path, data, wanted)
+
+
+def read_sections(path, data, wanted=None):
+    """Validate every section even when only some payloads are requested."""
     if len(data) < 64 or data[:6] != b'\x7fELF\x02\x01':
         raise ValueError(f'{path}: expected little-endian ELF64')
     header = struct.unpack_from('<16sHHIQQQIHHHHHH', data)
@@ -26,28 +44,32 @@ def sections(path):
     headers = [struct.unpack_from('<IIQQQQIIQQ', data, offset + i * size)
                for i in range(count)]
 
-    def contents(h):
-        if h[1] == 8:  # SHT_NOBITS has no bytes in the file.
-            return b''
-        if h[4] + h[5] > len(data):
+    for h in headers:
+        if h[1] != 8 and h[4] + h[5] > len(data):
             raise ValueError(f'{path}: section exceeds file')
-        return data[h[4]:h[4] + h[5]]
+
+    def contents(h):
+        # SHT_NOBITS has no bytes in the file.
+        return b'' if h[1] == 8 else data[h[4]:h[4] + h[5]]
 
     names = contents(headers[names_index])
+    seen = set()
     result = {}
     for h in headers:
         if h[0] >= len(names) or names.find(b'\0', h[0]) < 0:
             raise ValueError(f'{path}: invalid section name')
         name = names[h[0]:names.index(b'\0', h[0])].decode('ascii')
         if name:
-            if name in result:
+            if name in seen:
                 raise ValueError(f'{path}: duplicate section {name}')
-            result[name] = contents(h)
+            seen.add(name)
+            if wanted is None or name in wanted:
+                result[name] = contents(h)
     return result
 
 
 def module_info(path):
-    parts = sections(path)
+    parts = sections(path, {'.modinfo', '__versions'})
     info = {}
     for item in parts.get('.modinfo', b'').split(b'\0'):
         if b'=' in item:
@@ -113,7 +135,7 @@ def verify(kernel_out, module_stage=None):
     vermagics = set()
     for p in paths:
         info, imports = module_info(p)
-        if 'CONFIG_DEBUG_INFO_BTF_MODULES=y' in config and not sections(p).get('.BTF'):
+        if 'CONFIG_DEBUG_INFO_BTF_MODULES=y' in config and not sections(p, {'.BTF'}).get('.BTF'):
             raise ValueError(f'{p}: required module BTF is missing')
         # Linux module-name matching treats '-' and '_' as equivalent.
         name, vermagic = info['name'][0].replace('-', '_'), info['vermagic'][0]

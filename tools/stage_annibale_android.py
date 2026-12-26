@@ -51,12 +51,22 @@ def loader(mode, release, boot_modules=()):
     return template.replace('@MODE@', mode).replace('@RELEASE@', release).replace('@BOOT_CHECKS@', '\n'.join(checks))
 
 
+def signed_module(source):
+    marker = b'~Module signature appended~\n'
+    with source.open('rb') as stream:
+        if stream.seek(0, 2) < len(marker):
+            return False
+        stream.seek(-len(marker), 2)
+        return stream.read(len(marker)) == marker
+
+
 def check_stripped(source, destination):
     if module_info(source) != module_info(destination):
         raise ValueError(f'modinfo/import CRC changed after strip: {source.name}')
     if exports(source) != exports(destination):
         raise ValueError(f'export CRC changed after strip: {source.name}')
-    before, after = sections(source), sections(destination)
+    wanted = {'.BTF', '.BTF.ext'}
+    before, after = sections(source, wanted), sections(destination, wanted)
     for section in ('.BTF', '.BTF.ext'):
         if before.get(section) != after.get(section):
             raise ValueError(f'{section} changed after strip: {source.name}')
@@ -132,7 +142,26 @@ def write_make_example(output, plan):
     (output / 'Product.modules-loader.mk.example').write_text('\n'.join(product) + '\n')
 
 
-def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
+class TrialStripCache:
+    """Reuse immutable strip results within one serial, offline qualification."""
+
+    def __init__(self):
+        self._results = {}
+        self.hits = 0
+
+    def install(self, strip, source, dest, source_hash, tool_hash):
+        # Called only after rechecking source identity and signature status.
+        key = (source_hash, tool_hash, strip.name, source.name)
+        payload = self._results.get(key)
+        if payload is None:
+            subprocess.run([str(strip), '--strip-debug', '-o', str(dest), str(source)], check=True)
+            self._results[key] = dest.read_bytes()
+        else:
+            dest.write_bytes(payload)
+            self.hits += 1
+
+
+def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, trial_cache=None):
     inputs = check_build_inputs(kout, external)
     builtin = kout / 'modules.builtin'
     build = json.loads((external / 'build.json').read_text())
@@ -195,9 +224,12 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None):
             dest.parent.mkdir(parents=True, exist_ok=True)
             stripped = entry['partition'] != 'system_dlkm'
             if stripped:
-                if source.read_bytes().endswith(b'~Module signature appended~\n'):
+                if signed_module(source):
                     raise ValueError(f'refusing to strip signed module: {source}')
-                subprocess.run([str(strip), '--strip-debug', '-o', str(dest), str(source)], check=True)
+                if trial_cache is None:
+                    subprocess.run([str(strip), '--strip-debug', '-o', str(dest), str(source)], check=True)
+                else:
+                    trial_cache.install(strip, source, dest, entry['sha256'], report['tools']['strip_sha256'])
             else:
                 shutil.copyfile(source, dest)
             btf = check_stripped(source, dest)

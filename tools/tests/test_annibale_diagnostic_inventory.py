@@ -26,7 +26,7 @@ def tree(offset=0):
     for table in diag.EXPECTED.values():
         for compatible, paths in table.items():
             for path in paths:
-                props = nodes[path]
+                props = nodes.setdefault(path, {})
                 props['compatible'] = props.get('compatible', b'') + compatible.encode() + b'\0'
     del nodes[diag.CLOCKS['gxclkctl']]['#clock-cells']
     return nodes
@@ -39,13 +39,23 @@ class TestDiagnostics(unittest.TestCase):
         report = diag.check_diagnostics(nodes)
         self.assertEqual(report, diag.check_diagnostics(tree(100)))
         self.assertEqual(report['bindings']['sys_pm_vx'], [diag.PM])
-        self.assertEqual(len(report['bindings']), 12)
-        self.assertEqual(sum(map(len, report['bindings'].values())), 17)
+        self.assertEqual(len(report['bindings']), 15)
+        self.assertEqual(sum(map(len, report['bindings'].values())), 27)
         self.assertEqual(report['glink_probe_children'], 0)
         self.assertEqual(report['gxclkctl_clock_cells'], 'missing')
         self.assertFalse(report['runtime_validated'])
-        self.assertEqual(diag.check_diagnostic_rejections(nodes), 31)
+        self.assertEqual(diag.check_diagnostic_rejections(nodes), 41)
         self.assertEqual(before, nodes)
+
+    def test_identity_only_bindings(self):
+        nodes = tree()
+        report = diag.check_diagnostics(nodes)
+        self.assertEqual(report['identity_only'], ['bootmonitor', 'qcom_iommu_debug', 'tz_log_dlkm'])
+        self.assertEqual(len(report['bindings']['qcom_iommu_debug']), 8)
+        path = diag.IOMMU_PARENT + '/usecase0_apps'
+        for bad in (dict(nodes, extra=nodes[path]), {**nodes, path: {'compatible': b'other'}}):
+            with self.assertRaises(ValueError):
+                diag.check_diagnostics(bad)
 
     def test_no_substitution(self):
         for path, field, value in (
