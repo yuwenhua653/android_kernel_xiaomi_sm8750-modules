@@ -101,8 +101,11 @@ BOARD_LATE = {
     'ir_spi': 'Annibale IR transmitter at chip select 0 on the GENI SPI bus.',
     'xiaomi_wifi_gpio': 'Board Wi-Fi SAR input. The driver retains its country and HWID checks.',
     'qti_userspace_cdev': 'The display-fps cooling maps use the userspace cooling device.',
+    'adsp_sleepmon': 'Observe ADSP sleep statistics with the board panic flags left unset.',
+    'llcc_perfmon': 'Expose on-demand LLCC counters without enabling sampling or cache policy.',
 }
 BOARD_IMPORTS = {
+    'adsp_sleepmon': ('rproc_qcom_common', 'qcom_q6v5_pas', 'smem'),
     'glink_pkt': ('qcom_ipc_logging', 'qcom_glink'),
     'qti_fixed_regulator': ('proxy_consumer', 'debug_regulator'),
     'qrtr_mhi': ('mhi', 'qrtr'),
@@ -123,7 +126,8 @@ BOARD_IMPORTS = {
 }
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
         'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES + tuple(BOARD_LATE)
-BOARD_COMPATIBLES = {'glink_pkt': 'qcom,glinkpkt',
+BOARD_COMPATIBLES = {'llcc_perfmon': 'qcom,llcc-perfmon',
+                     'glink_pkt': 'qcom,glinkpkt',
                      'qti_fixed_regulator': 'qti-regulator-fixed',
                      'pmic_pon_log': 'qcom,pmic-pon-log',
                      'qcom_reboot_reason': 'qcom,reboot-reason',
@@ -142,6 +146,8 @@ BOARD_COMPATIBLES = {'glink_pkt': 'qcom,glinkpkt',
                      'rtc_pm8xxx': 'qcom,pmk8350-rtc', 'gic_intr_routing': 'qcom,gic-intr-routing',
                      'cpucp_fast': 'qcom,cpucp_fast', 'qrtr_gunyah': 'qcom,qrtr-gunyah'}
 SUPPLIERS = {
+    'llcc_perfmon': ('llcc_qcom', 'LLCC parent provides the register windows.'),
+    'adsp_sleepmon': ('qcom_glink_smem', 'ADSP reports sleep data over the GLINK RPMSG edge.'),
     'glink_pkt': ('qcom_glink_smem', 'Packet channels use the remote GLINK SMEM transport.'),
     'msm_drm': ('qti_fixed_regulator', 'Register the display regulator proxy before DRM.'),
     'cnss2': ('qrtr_mhi', 'Bind the IPCR transport before CNSS starts Kiwi firmware discovery.'),
@@ -228,6 +234,8 @@ def extend(policy, *, os4_services=False):
             'name': name, 'source': 'source-build', 'partition': partition,
             'reason': 'Selected only in the reviewed HyperOS 4 normal load list.'
         } for name, partition in OS4_SERVICES.items())
+    result['board_requires']['llcc_perfmon'] = {
+        'modules': ['qcom_aoss'], 'reason': 'The QDSS clock comes from AOSS.'}
     result['board_requires']['glink_pkt'] = {
         'modules': ['qcom_q6v5_pas'], 'reason': 'Register DSP and modem processors first.'}
     for name in ('qcom_reboot_reason', 'pmic_pon_log'):
@@ -301,6 +309,8 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
         for provider in providers:
             if provider not in modules.get(consumer, {}).get('depends', ()):
                 raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
+    if 'qcom_aoss' not in board.get('llcc_perfmon', ()):
+        raise ValueError('llcc_perfmon: missing OSS board supplier qcom_aoss')
     if 'qcom_q6v5_pas' not in board.get('glink_pkt', ()):
         raise ValueError('glink_pkt: missing OSS board supplier qcom_q6v5_pas')
     check_monitor_plan(modules, owners, builtins)

@@ -134,6 +134,9 @@ def main():
     if any(m['name'] in ('glink_pkt', 'boot_stats') for m in staged['modules']):
         from annibale_boot_stats import check_raw_bases
         check_raw_bases(dtb)
+    if any(m['name'] in ('adsp_sleepmon', 'llcc_perfmon') for m in staged['modules']):
+        from annibale_observers import check_raw_observers
+        check_raw_observers(dtb)
     for name in ('.config', 'arch/arm64/boot/Image', 'Module.symvers', 'include/config/kernel.release'):
         require(file_sha(args.kernel_out / name) == staged['kernel_input_sha256'][name], 'kernel/stage input mismatch')
     config = (args.kernel_out / '.config').read_text().splitlines()

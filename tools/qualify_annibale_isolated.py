@@ -20,26 +20,22 @@ from verify_annibale_modules import module_info, sections
 
 GROUPS = {
     't1': ('gpio_mi_t1',),
-    'adsp': ('adsp_sleepmon',),
     'dmof': ('qti_dmof_scmi',),
     'modem': ('heap_mem_ext_v01', 'msm_memshare', 'msm_sharedmem'),
     'cache': ('mpam', 'mpam_msc', 'mpam_msc_slc', 'cpu_mpam', 'platform_mpam',
-              'slc_mpam', 'llcc_heuristics', 'llcc_perfmon'),
+              'slc_mpam', 'llcc_heuristics'),
 }
 REASONS = {
     't1': 'No electrical validation of the three output levels on probe or modem restart.',
-    'adsp': 'Sleep failure policy may trigger remote recovery or a kernel panic.',
-    'dmof': 'Per-CPU worker, wakeup and CPU hotplug rollback still need validation.',
+    'dmof': 'Real-time workers, CPU hotplug and firmware rollback still need device tests.',
     'modem': 'VM ownership, DMA return, modem restart and client teardown require runtime validation.',
     'cache': 'CPU partitioning and LLC policy may change on probe. Firmware rollback is unverified.',
 }
 ORDER = {
     'gpio_mi_t1': ('pinctrl_sun', 'rproc_qcom_common'),
-    'adsp_sleepmon': ('qcom_q6v5_pas', 'qcom_glink_smem', 'smem'),
     'qti_dmof_scmi': ('cpu_phys_log_map', 'qcom_scmi_vendor', 'qcom_scmi_client'),
     'slc_mpam': ('mpam_msc_slc',),
     'cpu_mpam': ('sched_walt',),
-    'llcc_perfmon': ('llcc_qcom', 'qcom_aoss'),
     'llcc_heuristics': ('llcc_qcom',),
 }
 ALIASES = {

@@ -245,6 +245,8 @@ def main():
     from annibale_fdt import Fdt, cells
     from annibale_restart_wifi import inspect_board, reject_mutations
     from annibale_boot_stats import check_boot
+    from annibale_sleepmon import check_sleepmon, check_sleepmon_rejections
+    from annibale_llcc import check_llcc, check_llcc_rejections
     from annibale_ipc import inspect_ipc, check_ipc_rejections
     from annibale_peripherals import check_peripherals, negative_checks
     from annibale_monitor_inputs import check_pmu, check_pmu_cases
@@ -267,6 +269,10 @@ def main():
                 result['qmi_thermal'] = inspect_qmi_thermal(tree, cells)
                 result['ipc'] = inspect_ipc(tree, cells)
                 result['boot_counters'] = check_boot(tree.nodes)
+                result['adsp_sleepmon'] = check_sleepmon(tree.nodes)
+                result['adsp_sleepmon_rejections'] = check_sleepmon_rejections(tree.nodes)
+                result['llcc_perfmon'] = check_llcc(tree.nodes)
+                result['llcc_perfmon_rejections'] = check_llcc_rejections(tree.nodes)
                 result['ipc_rejections'] = check_ipc_rejections(tree, cells)
                 result['peripherals'] = check_peripherals(tree.nodes, enabled)
                 result['peripheral_rejections'] = negative_checks(tree.nodes, enabled)

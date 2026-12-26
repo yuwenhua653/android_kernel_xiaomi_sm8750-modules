@@ -51,7 +51,7 @@ class TestAuxiliaryTrials(unittest.TestCase):
         from qualify_annibale_isolated import check_extension, trial_policy
 
         base = {'roots': ['base'], 'ownership': [], 'board_requires': {}}
-        for group, name in [('adsp', 'adsp_sleepmon'), ('dmof', 'qti_dmof_scmi'),
+        for group, name in [('dmof', 'qti_dmof_scmi'),
                             ('t1', 'gpio_mi_t1')]:
             with self.subTest(group=group):
                 trial = trial_policy(base, group)
