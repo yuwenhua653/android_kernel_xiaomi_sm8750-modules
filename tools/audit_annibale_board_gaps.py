@@ -4,9 +4,9 @@
 
 Use the kernel and external output directories of a single build, the four
 <common|os4>-<tfa|sia> stage directories and the complete native DT build.
-Only literal OF aliases are positive evidence here. A module with no such
-alias may still be necessary (SCMI, RPMSG, a service, or an unexported match
-table). Never infer that an omission is safe solely from this report.
+Preserve the original literal OF alias counts. Report internal OF table
+evidence separately. Neither detects all SCMI, AMBA, RPMSG or platform
+services. Neither determines probe success or whether an omission is safe.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -15,6 +15,7 @@ from pathlib import Path
 import sys
 
 from annibale_native_dt import read_profile
+from annibale_of_tables import internal_matches
 from annibale_services import BUILD_ONLY
 from audit_annibale_oss_stage import audit
 from check_annibale_rom_paths import digest
@@ -117,6 +118,7 @@ def inspect(root, stages, trees, verified, builtin):
                 raise ValueError('stage changed during review')
             rows = {}
             counts = Counter()
+            internal = Counter()
             for name in ref['built_not_staged']:
                 if name not in cache:
                     rec = modules[name]
@@ -124,8 +126,15 @@ def inspect(root, stages, trees, verified, builtin):
                     if digest(path) != rec['sha256']:
                         raise ValueError('different module after verification: ' + name)
                     info, _ = module_info(path)
-                    cache[name] = literal_aliases(info.get('alias', ()))
-                row = evidence(cache[name], trees[family])
+                    exported = literal_aliases(info.get('alias', ()))
+                    cache[name] = exported, internal_matches(path, exported)
+                aliases, tables = cache[name]
+                row = evidence(aliases, trees[family])
+                if tables:
+                    detail = evidence(tables, trees[family])
+                    detail['symbols'] = tables
+                    row['internal_of'] = detail
+                    internal[detail['binding']] += 1
                 row['review_only'] = name in BUILD_ONLY
                 row['extra_hard_providers'] = required_closure(name, modules, selected)
                 rows[name] = row
@@ -135,9 +144,10 @@ def inspect(root, stages, trees, verified, builtin):
             results[tag] = {'rom': rom, 'staged_total': report['staged_total'],
                             'reference': ref['required'], 'reference_staged': ref['same_name_staged'],
                             'missing': ref['no_same_name_build'], 'binding_counts': dict(counts),
+                            'internal_table_counts': dict(internal),
                             'built_not_staged': rows}
     return {'release': verified['release'], 'profiles': results, 'hardware_verified': False,
-            'scope': 'Literal OF aliases and hard dependencies only. No changes to module selection.'}
+            'scope': 'OF aliases and non-exported tables are independent evidence. Do not sum the two counts.'}
 
 
 def main():

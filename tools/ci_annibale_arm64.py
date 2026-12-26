@@ -100,9 +100,13 @@ def main():
     tests = ("candidates", "diagnostics", "fan_review", "kgsl", "mi_perf_memory",
              "miscore", "mitee", "rss_monitor", "mi_power", "memory_info", "io_monitor",
              "dump_binder", "optional", "os4_sched", "aosp_sched", "variants", "optional_lifetime", "monitor_trial", "peripherals", "ipc", "restart_wifi", "avdd", "boot_stats",
-             "sleepmon", "llcc", "observers", "board_gaps", "ipc_runtime")
+             "sleepmon", "llcc", "observers", "board_gaps", "ipc_runtime",
+             "observers_runtime", "of_tables", "isolated", "diagnostic_inventory",
+             "aux_inventory", "trace_inventory", "trace_endpoints")
     run(["python3", "-B", "-m", "unittest", "-v",
          *(f"tools/tests/test_annibale_{name}.py" for name in tests)], cwd=modules)
+    run(["python3", "-B", "-m", "unittest", "discover", "-s", "scripts/xiaomi/tests",
+         "-p", "test_annibale_gpu_dump.py"], cwd=kernel)
     out = workspace / "out"
     out.mkdir(exist_ok=False)
     toolroot = workspace / "pinned-tools"

@@ -10,33 +10,105 @@ import struct
 import sys
 import tempfile
 
+from annibale_aux_inventory import BINDINGS, check_aux, check_aux_aliases, check_aux_rejections
+from annibale_diagnostic_inventory import EXPECTED, check_diagnostics, check_diagnostic_rejections
 from annibale_native_dt import read_profile
+from annibale_of_tables import table_symbols
+import annibale_trace_endpoints as endpoints
+from annibale_qce_inventory import check_qce, check_qce_rejections
+from annibale_trace_inventory import STATIC, check_trace, check_trace_driver_ids, check_trace_rejections
 from annibale_vendor_coverage import REFERENCE, verify_inventory
 from audit_annibale_oss_stage import verify_files
-from plan_annibale_modules import module_name, resolve
+from plan_annibale_modules import PARTITIONS, module_name, resolve
 from prepare_annibale_oss_policy import extend
 from stage_annibale_android import stage
 from verify_annibale_modules import module_info, sections
 
+EARLY_TRIAL = frozenset(('clk_dummy', 'dcc_v2'))
+TRACE = ('clk_scmi', 'coresight', 'coresight_csr', 'coresight_funnel',
+         'coresight_replicator', 'coresight_tpdm')
+PMIC = ('pmic_glink_debug', 'qcom_i2c_pmic')
 GROUPS = {
     't1': ('gpio_mi_t1',),
     'dmof': ('qti_dmof_scmi',),
     'modem': ('heap_mem_ext_v01', 'msm_memshare', 'msm_sharedmem'),
     'cache': ('mpam', 'mpam_msc', 'mpam_msc_slc', 'cpu_mpam', 'platform_mpam',
               'slc_mpam', 'llcc_heuristics'),
+    'trace': TRACE,
+    'trace_endpoints': TRACE + ('stm_core', 'usb_f_qdss') + endpoints.ENDPOINT_MODULES,
+    'vm': ('gh_tlmm_vm_mem_access',),
+    'pmic': PMIC,
+    'pmic_logs': ('qti_battery_debug', 'charger_ulog_glink'),
+    # The second SPMI supply refers to a child of the PMIC GLINK client.
+    'spmi': PMIC + ('spmi_pmic_arb_debug',),
+    'cpucp': ('cpucp_log',),
+    'sleep': ('sys_pm_vx',),
+    'ipc': ('glink_probe', 'rdbg'),
+    'vm_logs': ('gh_panic_notifier', 'dmesg_dumper'),
+    'vm_affinity': ('gh_rm_booster',),
+    'dump': ('dcc_v2', 'mi_trace', 'dump_display'),
+    'clocks': ('clk_dummy', 'debugcc_sun'),
+    'gpu_dump': ('gpu_dump_skip_cdev',),
+    'qce': ('sps_drv', 'qce50_dlkm', 'qcedev_mod_dlkm'),
 }
 REASONS = {
     't1': 'No electrical validation of the three output levels on probe or modem restart.',
     'dmof': 'Real-time workers, CPU hotplug and firmware rollback still need device tests.',
     'modem': 'VM ownership, DMA return, modem restart and client teardown require runtime validation.',
     'cache': 'CPU partitioning and LLC policy may change on probe. Firmware rollback is unverified.',
+    'trace': 'A matching PrimeCell ID does not prove clock availability or authorize hardware tracing.',
+    'vm': 'DT pin assignments do not establish VM ownership or a successful handoff.',
+    'pmic': 'The ADSP log channel and its auxiliary buses have not been probed.',
+    'spmi': 'Fuse state and the two live bus providers are unknown.',
+    'qce': 'Only the platform resources and module dependencies are checked. No device operations.',
+    'trace_endpoints': 'Resource and graph inventory only. Trace routing and firmware access untested.',
+    'pmic_logs': 'Log clients share an ADSP channel. Firmware behavior and power impact are unknown.',
+    'cpucp': 'The three mailbox endpoints have no runtime logs or traffic validation.',
+    'sleep': 'QMP transactions and suspend behavior are not exercised.',
+    'ipc': 'No children on the GLINK probe node. SMP2P remote handshakes remain untested.',
+    'vm_logs': 'Shared buffers, VM ownership, panic notifications and teardown are not exercised.',
+    'vm_affinity': 'The driver may change vCPU affinity. Keep separate from the VM log clients.',
+    'dump': 'Probe can initialize SRAM, reserved memory and trace hooks.',
+    'clocks': 'The gxclkctl provider lacks #clock-cells. Do not infer a usable clock from its phandle.',
+    'gpu_dump': 'The cooling device may update persistent SDAM and IMEM state. Never loaded here.',
 }
+
+
+def placement(name):
+    return 'vendor_boot' if name in EARLY_TRIAL else 'vendor_dlkm'
+
+
 ORDER = {
     'gpio_mi_t1': ('pinctrl_sun', 'rproc_qcom_common'),
     'qti_dmof_scmi': ('cpu_phys_log_map', 'qcom_scmi_vendor', 'qcom_scmi_client'),
     'slc_mpam': ('mpam_msc_slc',),
     'cpu_mpam': ('sched_walt',),
     'llcc_heuristics': ('llcc_qcom',),
+    'clk_scmi': ('qcom_cpucp',),
+    'coresight_csr': ('qcom_aoss',),
+    'coresight_funnel': ('qcom_aoss', 'clk_scmi'),
+    'coresight_replicator': ('qcom_aoss', 'clk_scmi'),
+    'coresight_tpdm': ('qcom_aoss', 'clk_scmi'),
+    'gh_tlmm_vm_mem_access': ('pinctrl_sun',),
+    'pmic_glink_debug': ('qcom_glink_smem', 'qcom_q6v5_pas', 'spmi_pmic_arb', 'qcom_spmi_pmic'),
+    'spmi_pmic_arb_debug': ('spmi_pmic_arb', 'qcom_spmi_pmic', 'qcom_aoss', 'pmic_glink_debug'),
+    'qcedev_mod_dlkm': ('arm_smmu', 'qnoc_sun'),
+    'qcom_i2c_pmic': ('pmic_glink_debug',),
+    'qti_battery_debug': ('qcom_glink_smem', 'qcom_q6v5_pas'),
+    'charger_ulog_glink': ('qcom_glink_smem', 'qcom_q6v5_pas'),
+    'cpucp_log': ('qcom_cpucp', 'qcom_scmi_vendor'),
+    'rdbg': ('smp2p',),
+    'gpu_dump_skip_cdev': ('spmi_pmic_arb', 'qcom_spmi_pmic', 'nvmem_qcom_spmi_sdam'),
+    'debugcc_sun': ('clk_rpmh', 'cambistmclkcc_sun', 'camcc_sun', 'dispcc_sun',
+                    'evacc_sun', 'gcc_sun', 'gpucc_sun', 'tcsrcc_sun', 'videocc_sun'),
+    'coresight_tmc': ('arm_smmu', 'qcom_aoss', 'clk_scmi'),
+    'coresight_cti': ('pinctrl_sun', 'qcom_aoss', 'clk_scmi'),
+    'coresight_tgu': ('qcom_aoss',),
+    'coresight_uetm': ('qcom_scmi_vendor',),
+    'coresight_tmc_sec': ('qcom_aoss', 'coresight_tmc'),
+    'coresight_tpda': ('qcom_aoss', 'clk_scmi'),
+    'coresight_trace_noc': ('qcom_aoss',),
+    'coresight_stm': ('qcom_aoss', 'clk_scmi'),
 }
 ALIASES = {
     'gpio_mi_t1': 'mdm,mi_t1_chip',
@@ -68,6 +140,14 @@ def cells(*args):
 # evidence and the production call sites through versioned imports.
 MATCHES = {'adsp_sleepmon': 'qcom,adsp-sleepmon', 'qti_dmof_scmi': 'qcom,dmof'}
 IMPORTS = {
+    'clk_scmi': {'scmi_driver_register', 'devm_of_clk_add_hw_provider'},
+    'coresight': {'of_graph_get_next_endpoint', 'of_graph_get_remote_endpoint'},
+    'coresight_csr': {'coresight_register', 'coresight_unregister'},
+    'sps_drv': {'platform_get_resource_byname', 'of_match_device'},
+    'gpu_dump_skip_cdev': {'devm_thermal_of_cooling_device_register', 'devm_nvmem_cell_get',
+                           '__devm_add_action', 'of_address_to_resource', 'mutex_lock', 'mutex_unlock',
+                           'of_device_is_available', 'nvmem_cell_write', 'of_iomap', 'iounmap'},
+    'qce50_dlkm': {'sps_register_event', 'sps_connect', 'sps_disconnect'},
     'adsp_sleepmon': {'rproc_get_by_phandle', 'qcom_smem_get', 'qcom_register_ssr_notifier',
                       'qcom_unregister_ssr_notifier'},
     'qti_dmof_scmi': {'get_qcom_scmi_device', 'kthread_create_on_cpu', 'wakeup_source_register'},
@@ -143,12 +223,53 @@ def resources(nodes, active):
     return paths
 
 
+# Keep OF aliases separate from the single-node bindings in resources().
+# Multiple instances, platform-only matches and AMBA devices coexist.
+AMBA_ALIASES = {
+    'coresight_funnel': ('amba:d???BB908', 'amba:d???BB9EB'),
+    'coresight_replicator': ('amba:d???BB909', 'amba:d???BB9EC'),
+    'coresight_tpdm': ('amba:d???[37BF]B968',),
+}
+PLATFORM_ONLY = {
+    'coresight_csr': ('qcom,coresight-csr',), 'sps_drv': ('qcom,msm-sps-4k',),
+    'qti_dmof_scmi': ('qcom,dmof',),
+    **{'coresight_' + kind: matches for kind, matches in endpoints.INTERNAL.items()},
+    **{name: (BINDINGS[name][1],) for name in ('qti_battery_debug', 'charger_ulog_glink', 'qcom_i2c_pmic')},
+    **{name: tuple(matches) for name, matches in EXPECTED.items()},
+}
+
+
+def check_extra_aliases(name, aliases):
+    if name in endpoints.ALIASES:
+        endpoints.check_endpoint_aliases(name, aliases)
+        return
+    if name in BINDINGS:
+        check_aux_aliases(name, aliases)
+        return
+    if name in AMBA_ALIASES:
+        kinds = [c.decode() for c, kind in STATIC.items() if name == 'coresight_' + kind]
+    elif name == 'qcedev_mod_dlkm':
+        kinds = ['qcom,qcedev', 'qcom,qcedev,context-bank']
+    else:
+        return
+    expected = ['of:N*T*C' + c + tail for c in kinds for tail in ('', 'C*')]
+    expected.extend(AMBA_ALIASES.get(name, ()))
+    require(sorted(aliases) == sorted(expected), 'alias set for ' + name)
+
+
 def check_matrix(images):
     from annibale_board import active
     from annibale_fdt import Fdt
     meta = json.loads((images / 'validation.json').read_bytes())
     checked = set()
     rejected = 0
+    inventories = {}
+    checks = (('trace', check_trace, check_trace_rejections),
+              ('endpoints', endpoints.check_endpoints, endpoints.check_endpoint_rejections),
+              ('aux', check_aux, check_aux_rejections),
+              ('diagnostics', check_diagnostics, check_diagnostic_rejections),
+              ('qce', check_qce, check_qce_rejections))
+    faults = {name: 0 for name, _, _ in checks}
     for family in ('tfa', 'sia'):
         for mode in ('default', 'native'):
             _, _, rows = read_profile(images, meta, family, mode)
@@ -158,6 +279,10 @@ def check_matrix(images):
                 require(hashlib.sha256(blob).hexdigest() == expected, 'merged DT hash')
                 nodes = Fdt(blob).nodes
                 paths = resources(nodes, active)
+                for name, check, reject in checks:
+                    current = check(nodes)
+                    require(current == inventories.setdefault(name, current), 'DT drift in ' + name)
+                    faults[name] += reject(nodes)
                 checked.add(item)
                 for p, k, v in ((paths['gpio_mi_t1'], 'first-gpio', cells(47)),
                                 (paths['gpio_mi_t1'], 'mi-t1-gpio-2', bytes(12)),
@@ -180,7 +305,8 @@ def check_matrix(images):
                     else:
                         raise ValueError('missed mutated property ' + p + '/' + k)
     require(len(checked) == 32 and rejected == 448, 'DT coverage')
-    return {'checked': len(checked), 'rejected': rejected}
+    return {'checked': len(checked), 'rejected': rejected + sum(faults.values()),
+            'rejections': {'base': rejected, **faults}, 'inventory': inventories}
 
 
 def trial_policy(base, group):
@@ -188,7 +314,7 @@ def trial_policy(base, group):
     for name in GROUPS[group]:
         require(name not in policy['roots'] and name not in policy['board_requires'], name)
         policy['roots'].append(name)
-        policy['ownership'].append({'name': name, 'source': 'source-build', 'partition': 'vendor_dlkm',
+        policy['ownership'].append({'name': name, 'source': 'source-build', 'partition': placement(name),
                                     'reason': 'Disposable offline dependency trial only.'})
         if name in ORDER:
             policy['board_requires'][name] = {'modules': list(ORDER[name]),
@@ -198,20 +324,31 @@ def trial_policy(base, group):
 
 def check_extension(normal, trial, group):
     added = set(GROUPS[group])
+    require(normal['partitions'].keys() == trial['partitions'].keys(), 'partition set')
     for part, old in normal['partitions'].items():
         now = trial['partitions'][part]
-        require(len(set(now)) == len(now) and
-                set(now) - set(old) == (added if part == 'vendor_dlkm' else set())
+        require(not added.intersection(old) and len(set(now)) == len(now) and
+                set(now) - set(old) == {n for n in added if placement(n) == part}
                 and [name for name in now if name not in added] == old, 'base layout ' + part)
-    require(not any(e['before'] in added and e['after'] not in added
-                    for e in trial['ordering_edges']), 'normal consumer now requires trial')
+    sequence = [name for part in PARTITIONS for name in trial['partitions'].get(part, ())]
+    position = {name: index for index, name in enumerate(sequence)}
+    require(len(sequence) == len(position) and added <= position.keys(), 'missing or duplicate trial module')
+    for edge in trial['ordering_edges']:
+        src, dst = edge['before'], edge['after']
+        require(src not in added or dst in added, 'normal consumer now requires trial')
+        require(src in position and dst in position and position[src] < position[dst],
+                'incorrect load order: ' + src + ' -> ' + dst)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ('kernel-out', 'module-stage', 'dt-images', 'devicetrees', 'depmod', 'strip'):
         parser.add_argument('--' + key, type=Path, required=True)
+    parser.add_argument('--kernel-source', type=Path, help='Also verify the CoreSight driver ID tables')
     args = parser.parse_args()
+    if args.kernel_source:
+        check_trace_driver_ids(args.kernel_source)
+        endpoints.check_endpoint_driver_ids(args.kernel_source)
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(args.devicetrees.resolve() / 'tools'))
     dt = check_matrix(args.dt_images)
@@ -220,18 +357,18 @@ def main():
     builtins = {module_name(Path(n).stem) for n in (kout / 'modules.builtin').read_text().splitlines()}
     verified = json.loads((external / 'verification.json').read_bytes())
     inventory = verify_inventory(json.loads((root / 'configs' / REFERENCE).read_bytes()))
-    for group, members in GROUPS.items():
-        for name in members:
-            require(all(name in parts['vendor_dlkm'] for parts in inventory.values()), name)
-            meta, refs = module_info(Path(verified['modules'][name]['path']))
-            require(meta['name'] == [name] and refs, name)
-            if name in IMPORTS:
-                require(IMPORTS[name] <= refs.keys(), 'missing imports for ' + name)
-            if name in MATCHES:
-                rodata = sections(Path(verified['modules'][name]['path'])).get('.rodata', b'')
-                require(MATCHES[name].encode() + b'\0' in rodata, 'platform match for ' + name)
-            if name in ALIASES:
-                require('of:N*T*C' + ALIASES[name] in meta.get('alias', []), 'alias for ' + name)
+    for name in sorted({n for members in GROUPS.values() for n in members}):
+        require(all(name in parts[placement(name)] for parts in inventory.values()), name)
+        meta, refs = module_info(Path(verified['modules'][name]['path']))
+        require(meta['name'] == [name] and refs, name)
+        if name in IMPORTS:
+            require(IMPORTS[name] <= refs.keys(), 'missing imports for ' + name)
+        check_extra_aliases(name, meta.get('alias', []))
+        if name in PLATFORM_ONLY:
+            tables = table_symbols(sections(Path(verified['modules'][name]['path'])))
+            require(set(PLATFORM_ONLY[name]) <= tables.keys(), 'platform match table for ' + name)
+        if name in ALIASES:
+            require('of:N*T*C' + ALIASES[name] in meta.get('alias', []), 'alias for ' + name)
     trials = []
     for family in ('tfa', 'sia'):
         path = root / 'Documentation/xiaomi' / ('annibale-spu-' + family + '-partitions.json')
@@ -251,6 +388,8 @@ def main():
                     files = verify_files(out, report, plan, verified['vermagic'])
                     trials.append({'family': family, 'os4': os4, 'group': group, 'count': len(files)})
     print(json.dumps({'dt': dt, 'trials': trials, 'release': verified['release'],
+                      'trace_driver_ids_checked': args.kernel_source is not None,
+                      'early_trial_only': sorted(EARLY_TRIAL),
                       'excluded_from_normal': GROUPS, 'limitations': REASONS,
                       'flashable': False, 'runtime_verified': False}, indent=2))
 
