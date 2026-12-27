@@ -111,7 +111,16 @@ BOARD_LATE = {
     'q6_dlkm': 'Provide the atomic and blocking Q6 audio event notifier chains.',
     'mac80211': 'SoftMAC services alongside the existing Kiwi WLAN stack.',
 }
+# Already selected by the multimedia consumers in both base plans.
+# The shared first-stage references place their clock providers in vendor_boot.
+MEDIA_CLOCKS = {
+    'camcc_sun': ('clk_rpmh', 'rpmh_regulator', 'gcc_sun', 'crm_v2'),
+    'cambistmclkcc_sun': ('clk_rpmh', 'rpmh_regulator', 'gcc_sun'),
+    'evacc_sun': ('clk_rpmh', 'rpmh_regulator', 'gcc_sun'),
+    'videocc_sun': ('clk_rpmh', 'rpmh_regulator', 'gcc_sun'),
+}
 BOARD_IMPORTS = {
+    **{name: ('clk_qcom',) for name in MEDIA_CLOCKS},
     'mac80211': ('cfg80211', 'libarc4'),
     'adsp_sleepmon': ('rproc_qcom_common', 'qcom_q6v5_pas', 'smem'),
     'glink_pkt': ('qcom_ipc_logging', 'qcom_glink'),
@@ -135,6 +144,7 @@ BOARD_IMPORTS = {
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
         'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES + tuple(BOARD_LATE)
 BOARD_COMPATIBLES = {'llcc_perfmon': 'qcom,llcc-perfmon',
+                     **{name: 'qcom,sun-' + name.removesuffix('_sun') for name in MEDIA_CLOCKS},
                      'glink_pkt': 'qcom,glinkpkt',
                      'qti_fixed_regulator': 'qti-regulator-fixed',
                      'pmic_pon_log': 'qcom,pmic-pon-log',
@@ -210,6 +220,17 @@ def extend(policy, *, os4_services=False):
             or any(o['name'].replace('-', '_') in additions for o in policy['ownership'])):
         raise ValueError('OSS module already selected or owned')
     result = copy.deepcopy(policy)
+    for name, providers in MEDIA_CLOCKS.items():
+        matches = [o for o in result['ownership'] if o['name'].replace('-', '_') == name]
+        if (len(matches) != 1 or matches[0]['partition'] != 'vendor_dlkm'
+                or matches[0]['source'] != 'source-build' or name in result['board_requires']):
+            raise ValueError('unexpected base media clock policy: ' + name)
+        matches[0].update(partition='vendor_boot',
+                          reason='Sun media clock in both normal first-stage reference lists.')
+        result['board_requires'][name] = {
+            'modules': list(providers),
+            'reason': 'Register RPMh clocks and supplies and the GCC bus clock first.'
+                      + (' Camera clock rates also use the camera CRM.' if name == 'camcc_sun' else '')}
     result['oss_profile'] = PROFILE
     result['scope'] += '; source-built early services, fingerprint, camera, audio and full MCA subset, CPUSS v4 and DCVS monitors; runtime unverified'
     result['reference']['oss_placement'] = {
@@ -317,6 +338,11 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
         for provider in providers:
             if provider not in modules.get(consumer, {}).get('depends', ()):
                 raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
+    for name, providers in MEDIA_CLOCKS.items():
+        if any(owners.get(item) != 'vendor_boot' for item in (name, 'clk_qcom', *providers)):
+            raise ValueError('misplaced first-stage media clock or supplier: ' + name)
+        if not set(providers).issubset(board.get(name, ())):
+            raise ValueError('missing media clock supplier: ' + name)
     if 'qcom_aoss' not in board.get('llcc_perfmon', ()):
         raise ValueError('llcc_perfmon: missing OSS board supplier qcom_aoss')
     if 'qcom_q6v5_pas' not in board.get('glink_pkt', ()):
@@ -375,6 +401,8 @@ def check_board_alias(policy, name, aliases):
         alias = 'of:N*T*C' + BOARD_COMPATIBLES[name]
         if alias not in aliases:
             raise ValueError(f'{name}: staged ELF lacks board alias {alias}')
+        if name in MEDIA_CLOCKS and name != 'camcc_sun' and alias + '-v2' not in aliases:
+            raise ValueError(f'{name}: staged ELF lacks board alias {alias}-v2')
         return alias
 
 

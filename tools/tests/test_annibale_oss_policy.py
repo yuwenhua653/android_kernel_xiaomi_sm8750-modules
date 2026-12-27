@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from annibale_services import EARLY_SERVICES, LATE_SERVICES, SERVICE_DEPS
-from prepare_annibale_oss_policy import BOARD_IMPORTS, BOARD_LATE, MONITORS, SUPPLIERS
+from prepare_annibale_oss_policy import BOARD_IMPORTS, BOARD_LATE, MEDIA_CLOCKS, MONITORS, SUPPLIERS
 from prepare_annibale_oss_policy import EARLY, MCA, PROFILE, PUMP_PATH, check_board_alias, check_oss_plan, extend
 from prepare_annibale_sla_policy import extend as extend_sla
 
@@ -51,6 +51,56 @@ class OssPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'unexpected HyperOS reference'):
                 extend(base)
 
+    def test_media_clocks_move_existing_owners_in_both_references(self):
+        from annibale_vendor_coverage import REFERENCE, verify_inventory
+        inventory = verify_inventory(json.loads((ROOT / 'configs' / REFERENCE).read_bytes()))
+        clocks = {'camcc_sun', 'cambistmclkcc_sun', 'evacc_sun', 'videocc_sun'}
+        self.assertEqual(clocks, MEDIA_CLOCKS.keys())
+        for family in ('tfa', 'sia'):
+            base = self.base(family)
+            for rom, parts in inventory.items():
+                self.assertLessEqual(clocks, parts['vendor_boot'])
+                policy = extend(base, os4_services=rom == 'hyperos4')
+                self.assertFalse(clocks.intersection(policy['roots']))
+                for name in clocks:
+                    rows = [r['partition'] for r in policy['ownership'] if r['name'] == name]
+                    self.assertEqual(rows, ['vendor_boot'])
+                    expected = ['clk_rpmh', 'rpmh_regulator', 'gcc_sun']
+                    if name == 'camcc_sun':
+                        expected.append('crm_v2')
+                    self.assertCountEqual(policy['board_requires'][name]['modules'], expected)
+                    self.assertEqual(BOARD_IMPORTS[name], ('clk_qcom',))
+            self.assertEqual(base, self.base(family))
+
+    def test_reject_unexpected_base_media_clock_ownership(self):
+        for failure in ('missing', 'duplicate', 'stock', 'moved', 'unreviewed_rule'):
+            with self.subTest(failure=failure):
+                base = self.base('tfa')
+                row = next(r for r in base['ownership'] if r['name'] == 'camcc_sun')
+                if failure == 'missing':
+                    base['ownership'].remove(row)
+                elif failure == 'duplicate':
+                    base['ownership'].append(dict(row, name='camcc-sun'))
+                elif failure == 'stock':
+                    row['source'] = 'stock'
+                elif failure == 'moved':
+                    row['partition'] = 'system_dlkm'
+                else:
+                    base['board_requires']['camcc_sun'] = {'modules': ['other']}
+                with self.assertRaisesRegex(ValueError, 'base media clock'):
+                    extend(base)
+
+    def test_sun_v2_keeps_the_original_camera_alias_only(self):
+        policy = extend(self.base('sia'))
+        for stem in ('camcc', 'cambistmclkcc', 'evacc', 'videocc'):
+            name = stem + '_sun'
+            alias = 'of:N*T*Cqcom,sun-' + stem
+            required = [alias] if stem == 'camcc' else [alias, alias + '-v2']
+            self.assertEqual(check_board_alias(policy, name, required), alias)
+            for missing in required:
+                with self.assertRaisesRegex(ValueError, 'staged ELF lacks board alias'):
+                    check_board_alias(policy, name, [s for s in required if s != missing] + [missing + 'C*'])
+
     def test_wrong_placement_mixed_source_or_missing_bus_is_rejected(self):
         policy = extend(self.base('tfa'))
         owners = {o['name']: o['partition'] for o in policy['ownership']}
@@ -69,6 +119,14 @@ class OssPolicyTests(unittest.TestCase):
             modules[name]['path'] = '/out/drivers/soc/qcom/' + subdir + name + '.ko'
             modules[name]['softdep'] = ['pre: qcom_scmi_client'] if name == 'memlat' else []
         check_oss_plan(policy, modules, owners, board)
+        for name, providers in MEDIA_CLOCKS.items():
+            for misplaced in (name, 'clk_qcom', *providers):
+                with self.assertRaisesRegex(ValueError, 'misplaced first-stage media clock'):
+                    check_oss_plan(policy, modules, {**owners, misplaced: 'vendor_dlkm'}, board)
+            for provider in providers:
+                with self.assertRaisesRegex(ValueError, 'missing media clock supplier'):
+                    check_oss_plan(policy, modules, owners,
+                                   {**board, name: [p for p in providers if p != provider]})
         for name, providers in dependencies.items():
             for provider in providers:
                 partial = {'depends': [dep for dep in providers if dep != provider]}

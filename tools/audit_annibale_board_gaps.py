@@ -47,6 +47,7 @@ def index_tree(nodes, active):
 def indexes(images):
     from annibale_board import active
     from annibale_fdt import Fdt
+    from annibale_media_clocks import check_clocks
 
     report = json.loads((images / 'validation.json').read_bytes())
     result = {}
@@ -60,7 +61,9 @@ def indexes(images):
                 path = images / f'{family}-{mode}' / f'{base}.dtb'
                 if digest(path) != sha:
                     raise ValueError('different merged DTB: ' + str(path))
-                trees[f'{mode}/{base}'] = index_tree(Fdt(path.read_bytes()).nodes, active)
+                nodes = Fdt(path.read_bytes()).nodes
+                check_clocks(nodes, active)
+                trees[f'{mode}/{base}'] = index_tree(nodes, active)
     return result
 
 

@@ -250,6 +250,7 @@ def main():
     from annibale_ipc import inspect_ipc, check_ipc_rejections
     from annibale_peripherals import check_peripherals, negative_checks
     from annibale_monitor_inputs import check_pmu, check_pmu_cases
+    from annibale_media_clocks import check_clocks, negative_checks as reject_clock_changes
     report = json.loads((args.dt_images / 'validation.json').read_text())
     results = {}
     for family in ('tfa', 'sia'):
@@ -278,6 +279,8 @@ def main():
                 result['peripheral_rejections'] = negative_checks(tree.nodes, enabled)
                 check_pmu(tree.nodes, enabled)
                 result['pmu_rejections'] = check_pmu_cases(tree.nodes, enabled)
+                result['media_clocks'] = check_clocks(tree.nodes, enabled)
+                result['media_clock_rejections'] = reject_clock_changes(tree.nodes, enabled)
                 result['sha256'] = actual_hash
                 results[str(path.relative_to(args.dt_images))] = result
     args.report.write_text(json.dumps({'status': 'power_dt_passed', 'hardware_verified': False, 'dtbs': results}, indent=2) + '\n')

@@ -191,6 +191,8 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, 
         check_observers(config, plan, verification)
         from annibale_media_wifi import check_services
         check_services(config, plan, verification)
+        from annibale_media_clocks import check_clock_modules
+        check_clock_modules(config, plan, verification)
     if plan.get('audio_variant') not in ('tfa', 'sia'):
         raise ValueError('explicit audio family required')
     if output.exists() or output.is_symlink():
