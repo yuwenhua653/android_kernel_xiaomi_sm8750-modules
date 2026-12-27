@@ -76,28 +76,30 @@ def validate_refs(args):
             raise ValueError(f'wrong {name} MiTEE reference')
 
 
-def check_reference(path, imports):
-    info, required = module_info(path)
-    if (info['name'] != ['mitee_dlkm'] or len(required) != 187 or
-            exports(path) != EXPORTS or not required.items() <= imports.items()):
-        raise ValueError('MiTEE reference mismatch')
-    return {'matching_imports': len(required), 'matching_exports': len(EXPORTS),
-            'additional_imports': sorted(imports.keys() - required.keys())}
-
-
 # Same 187 sorted symbol/CRC pairs from the two independently pinned references.
 # This is a comparison after strict MODPOST, never an input to Kbuild.
 PAIR_SHA256 = 'ac7c89daf07592bc5343a23ee18c5344a2f5bfbce2ee58aa8a3edf3164b1142a'
 
 
-def check_pinned_pairs(imports):
+def check_pinned_pairs(imports, reference=None):
+    # verify() has already checked every CRC against this build, including
+    # the one optional compiler helper that is absent from both references.
     required = {sym: crc for sym, crc in imports.items() if sym != '__sw_hweight32'}
+    if reference is not None and required != reference:
+        raise ValueError('MiTEE reference import/CRC mismatch')
     encoded = json.dumps(required, sort_keys=True).encode()
     if len(required) != 187 or hashlib.sha256(encoded).hexdigest() != PAIR_SHA256:
         raise ValueError('MiTEE imported symbol/CRC digest mismatch')
     return {'matching_imports': len(required), 'matching_exports': len(EXPORTS),
             'additional_imports': sorted(imports.keys() - required.keys()),
             'reference_pairs_sha256': PAIR_SHA256}
+
+
+def check_reference(path, imports):
+    info, required = module_info(path)
+    if info['name'] != ['mitee_dlkm'] or exports(path) != EXPORTS:
+        raise ValueError('MiTEE reference mismatch')
+    return check_pinned_pairs(imports, reference=required)
 
 
 def main():

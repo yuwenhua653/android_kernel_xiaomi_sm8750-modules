@@ -70,6 +70,9 @@ MONITOR_CONFIG = (
     'QCOM_DCVS', 'QCOM_DCVS_FP', 'QCOM_PMU_LIB', 'QCOM_LLCC_PMU', 'SCHED_WALT',
     'QTI_QCOM_SCMI_CLIENT', 'QTI_SCMI_VENDOR_PROTOCOL',
 )
+# mac80211 uses the GKI copy of libarc4 in system_dlkm. Keep it out of
+# vendor_dlkm and let the existing system loader satisfy the dependency.
+SYSTEM = {'libarc4': 'GKI helper for mac80211, present in the OS4.0.6 system_dlkm image.'}
 BOARD_LATE = {
     'glink_pkt': '17 ADSP, CDSP and modem packet ports including both IMS subscriptions.',
     'boot_stats': 'Read the bootloader IMEM counters and the 32768 Hz MPM sleep counter.',
@@ -103,8 +106,13 @@ BOARD_LATE = {
     'qti_userspace_cdev': 'The display-fps cooling maps use the userspace cooling device.',
     'adsp_sleepmon': 'Observe ADSP sleep statistics with the board panic flags left unset.',
     'llcc_perfmon': 'Expose on-demand LLCC counters without enabling sampling or cache policy.',
+    'drm_dp_aux_bus': 'Register the DP AUX endpoint bus used by display bridge clients.',
+    'snd_soc_hdmi_codec': 'Platform HDMI codec, separate from the Qualcomm external display receiver.',
+    'q6_dlkm': 'Provide the atomic and blocking Q6 audio event notifier chains.',
+    'mac80211': 'SoftMAC services alongside the existing Kiwi WLAN stack.',
 }
 BOARD_IMPORTS = {
+    'mac80211': ('cfg80211', 'libarc4'),
     'adsp_sleepmon': ('rproc_qcom_common', 'qcom_q6v5_pas', 'smem'),
     'glink_pkt': ('qcom_ipc_logging', 'qcom_glink'),
     'qti_fixed_regulator': ('proxy_consumer', 'debug_regulator'),
@@ -196,7 +204,7 @@ def extend(policy, *, os4_services=False):
             or any(reference.get('stock_load_sha256', {}).get(part) != digest
                    for part, (_, _, digest) in STOCK_LISTS.items())):
         raise ValueError('unexpected HyperOS reference for the reviewed normal load lists')
-    additions = set(EARLY + LATE) | OS4_SERVICES.keys() | BUILD_ONLY
+    additions = set(EARLY + LATE) | SYSTEM.keys() | OS4_SERVICES.keys() | BUILD_ONLY
     if ('oss_profile' in policy or 'os4_services' in policy or
             additions.intersection(policy['roots'])
             or any(o['name'].replace('-', '_') in additions for o in policy['ownership'])):
@@ -220,8 +228,8 @@ def extend(policy, *, os4_services=False):
                         'compatible': 'sc8585_master', 'address': '0x6e',
                         'scope': 'SC8585 master candidate with a chip-ID check; SY6541 unqualified.'},
     }
-    reasons = dict(EARLY_BOARD, **BOARD_LATE, sc8581='The source module matches the enabled sc8585_master node.')
-    for partition, names in (('vendor_boot', EARLY), ('vendor_dlkm', LATE)):
+    reasons = dict(EARLY_BOARD, **BOARD_LATE, **SYSTEM, sc8581='The source module matches the enabled sc8585_master node.')
+    for partition, names in (('vendor_boot', EARLY), ('system_dlkm', SYSTEM), ('vendor_dlkm', LATE)):
         result['roots'].extend(names)
         result['ownership'].extend({'name': n, 'source': 'source-build', 'partition': partition,
                                     'reason': reasons.get(n, 'Reviewed normal placement in both Annibale load lists.')}
@@ -289,7 +297,7 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
         raise ValueError('unknown Annibale OSS profile')
     if 'sc8581_sy6541' in owners or 'sc8581_sy6541' in builtins:
         raise ValueError('conflicting providers for the Annibale SC8585 master')
-    for partition, names in (('vendor_boot', EARLY), ('vendor_dlkm', LATE)):
+    for partition, names in (('vendor_boot', EARLY), ('system_dlkm', SYSTEM), ('vendor_dlkm', LATE)):
         for name in names:
             if owners.get(name) != partition:
                 raise ValueError(f'{name}: OSS profile requires {partition} ownership')
@@ -336,7 +344,22 @@ def check_service_placement(policy, owners, builtins=()):
         raise ValueError('missing, misplaced or unselected service in the ROM plan')
 
 
+def alias_record(name, aliases):
+    alias = check_board_alias({'oss_profile': PROFILE}, name, aliases)
+    if not alias:
+        return {}
+    kind = alias.partition(':')[0]
+    if kind not in ('of', 'rpmsg', 'mhi', 'platform'):
+        raise ValueError('unknown module alias bus: ' + kind)
+    return {'board_' + kind + '_alias': alias}
+
+
 def check_board_alias(policy, name, aliases):
+    if policy.get('oss_profile') == PROFILE and name == 'snd_soc_hdmi_codec':
+        alias = 'platform:hdmi-audio-codec'
+        if alias not in aliases:
+            raise ValueError('snd_soc_hdmi_codec: missing platform alias')
+        return alias
     if policy.get('oss_profile') == PROFILE and name == 'qrtr_mhi':
         if 'mhi:IPCR' not in aliases:
             raise ValueError('qrtr_mhi: staged ELF lacks MHI IPCR alias')

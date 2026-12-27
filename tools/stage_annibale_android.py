@@ -19,7 +19,7 @@ from check_annibale_audio_assets import check as check_assets
 from check_annibale_rom_paths import check_build_inputs, digest
 from annibale_power import check_config
 from plan_annibale_modules import PARTITIONS, module_name, resolve
-from prepare_annibale_oss_policy import PROFILE, check_board_alias, check_monitor_config
+from prepare_annibale_oss_policy import PROFILE, alias_record, check_monitor_config
 from verify_annibale_modules import module_info, sections, verify
 
 MOUNTS = {'vendor_boot': '', 'system_dlkm': 'system', 'vendor_dlkm': 'vendor'}
@@ -189,6 +189,8 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, 
         check_stage(config, plan, verification)
         from annibale_observers import check_observers
         check_observers(config, plan, verification)
+        from annibale_media_wifi import check_services
+        check_services(config, plan, verification)
     if plan.get('audio_variant') not in ('tfa', 'sia'):
         raise ValueError('explicit audio family required')
     if output.exists() or output.is_symlink():
@@ -240,10 +242,8 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, 
                                       'source_sha256': entry['sha256'], 'installed_sha256': digest(dest),
                                       'stripped': stripped, 'source_size': source.stat().st_size,
                                       'installed_size': dest.stat().st_size, 'btf_sections': btf})
-            alias = check_board_alias(policy, entry['name'], info.get('alias', ()))
-            if alias:
-                key = 'board_rpmsg_alias' if alias.startswith('rpmsg:') else 'board_of_alias'
-                report['modules'][-1][key] = alias
+            if policy.get('oss_profile') == PROFILE:
+                report['modules'][-1].update(alias_record(entry['name'], info.get('alias', ())))
         for partition in PARTITIONS:
             own = [e for e in plan['entries'] if e['partition'] == partition]
             extra = [e for e in plan['entries'] if e['partition'] == 'system_dlkm'] if partition == 'vendor_dlkm' else []

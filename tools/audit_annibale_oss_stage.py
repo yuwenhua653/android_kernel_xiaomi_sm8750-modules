@@ -15,7 +15,7 @@ from annibale_services import BUILD_ONLY
 from annibale_vendor_coverage import REFERENCE, verify_inventory
 from check_annibale_rom_paths import digest
 from plan_annibale_modules import PARTITIONS, module_name, resolve
-from prepare_annibale_oss_policy import PROFILE, extend
+from prepare_annibale_oss_policy import PROFILE, alias_record, extend
 from verify_annibale_modules import module_info
 
 
@@ -64,6 +64,10 @@ def verify_files(root, report, plan, magic):
         info, _ = module_info(path)
         if info.get('name') != [name] or info.get('vermagic') != [magic]:
             raise ValueError('wrong ELF identity: ' + name)
+        if plan.get('oss_profile') == PROFILE:
+            recorded = {k: v for k, v in row.items() if k.startswith('board_') and k.endswith('_alias')}
+            if recorded != alias_record(name, info.get('alias', ())):
+                raise ValueError('wrong staged bus alias: ' + name)
         staged[name] = expected['partition']
     for part in PARTITIONS:
         directory = root / part / 'lib/modules'
