@@ -80,7 +80,7 @@ def verify_files(root, report, plan, magic):
     return staged
 
 
-def audit(root, stage, verification, builtin, os4):
+def audit(root, stage, verification, builtin, os4, *, system_reference=None):
     report = json.loads((stage / 'validation.json').read_bytes())
     family = report.get('audio_variant')
     if (family not in ('tfa', 'sia') or report.get('status') != 'android_stage_passed'
@@ -88,7 +88,8 @@ def audit(root, stage, verification, builtin, os4):
             or report.get('complete_device') is not False or report['release'] != verification['release']):
         raise ValueError('not a matching offline Annibale OSS stage')
     policy_file = root / 'Documentation/xiaomi' / f'annibale-spu-{family}-partitions.json'
-    policy = extend(json.loads(policy_file.read_bytes()), os4_services=os4)
+    policy = extend(json.loads(policy_file.read_bytes()), os4_services=os4,
+                    os4_connectivity=system_reference is not None)
     canonical = (json.dumps(policy, indent=2) + '\n').encode()
     if report['policy_sha256'] != hashlib.sha256(canonical).hexdigest():
         raise ValueError('policy mismatch, check audio family and OS4 service selection')
@@ -96,7 +97,11 @@ def audit(root, stage, verification, builtin, os4):
     plan = resolve(verification, policy, names)
     staged = verify_files(stage, report, plan, verification['vermagic'])
     required = verify_inventory(json.loads((root / 'configs' / REFERENCE).read_bytes()))
-    return {'release': report['release'], 'audio_variant': family, 'os4_services': os4,
+    extra = {}
+    if system_reference is not None:
+        from annibale_system_dlkm import compare_stock
+        extra['os4_system'] = compare_stock(system_reference, verification, staged)
+    return {**extra, 'release': report['release'], 'audio_variant': family, 'os4_services': os4,
             'staged_total': len(staged), 'flash_ready': False, 'runtime_verified': False,
             'references': {rom: compare(parts, set(verification['modules']), staged)
                            for rom, parts in required.items()}}
@@ -108,9 +113,12 @@ def main():
     parser.add_argument('--verification', required=True, type=Path)
     parser.add_argument('--modules-builtin', required=True, type=Path)
     parser.add_argument('--os4-services', action='store_true')
+    parser.add_argument('--os4-connectivity-reference', type=Path,
+                        help='OS4 system_dlkm module directory for a --os4-connectivity stage')
     args = parser.parse_args()
     result = audit(Path(__file__).resolve().parents[1], args.stage,
-                   json.loads(args.verification.read_bytes()), args.modules_builtin, args.os4_services)
+                   json.loads(args.verification.read_bytes()), args.modules_builtin, args.os4_services,
+                   system_reference=args.os4_connectivity_reference)
     print(json.dumps(result, indent=2))
 
 

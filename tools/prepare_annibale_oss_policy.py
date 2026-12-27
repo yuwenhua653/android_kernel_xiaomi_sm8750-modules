@@ -119,8 +119,14 @@ MEDIA_CLOCKS = {
     'evacc_sun': ('clk_rpmh', 'rpmh_regulator', 'gcc_sun'),
     'videocc_sun': ('clk_rpmh', 'rpmh_regulator', 'gcc_sun'),
 }
+# Display is already early. Register CRM before the controller's first rate
+# votes. The CRM node's own MDSS AHB clock still comes from DISP_CC.
+CLOCK_PROVIDERS = {
+    **MEDIA_CLOCKS,
+    'dispcc_sun': ('clk_rpmh', 'rpmh_regulator', 'gcc_sun', 'crm_v2'),
+}
 BOARD_IMPORTS = {
-    **{name: ('clk_qcom',) for name in MEDIA_CLOCKS},
+    **{name: ('clk_qcom',) for name in CLOCK_PROVIDERS},
     'mac80211': ('cfg80211', 'libarc4'),
     'adsp_sleepmon': ('rproc_qcom_common', 'qcom_q6v5_pas', 'smem'),
     'glink_pkt': ('qcom_ipc_logging', 'qcom_glink'),
@@ -144,7 +150,7 @@ BOARD_IMPORTS = {
 LATE = ('cameralog', 'cameramsger', 'hardwareinfo', 'mi_cam', 'mi_fp', 'mi_thermal_interface',
         'sc8581', 'sdca_registers_dlkm') + MCA + LATE_SERVICES + tuple(BOARD_LATE)
 BOARD_COMPATIBLES = {'llcc_perfmon': 'qcom,llcc-perfmon',
-                     **{name: 'qcom,sun-' + name.removesuffix('_sun') for name in MEDIA_CLOCKS},
+                     **{name: 'qcom,sun-' + name.removesuffix('_sun') for name in CLOCK_PROVIDERS},
                      'glink_pkt': 'qcom,glinkpkt',
                      'qti_fixed_regulator': 'qti-regulator-fixed',
                      'pmic_pon_log': 'qcom,pmic-pon-log',
@@ -203,7 +209,7 @@ SUPPLIERS = {
 }
 
 
-def extend(policy, *, os4_services=False):
+def extend(policy, *, os4_services=False, os4_connectivity=False):
     if (policy.get('profile') != 'native-source-qualification'
             or policy.get('boot_mode') != 'normal' or policy.get('complete_device') is not False
             or policy.get('spu_profile') != 'annibale-sun-spss'
@@ -215,22 +221,25 @@ def extend(policy, *, os4_services=False):
                    for part, (_, _, digest) in STOCK_LISTS.items())):
         raise ValueError('unexpected HyperOS reference for the reviewed normal load lists')
     additions = set(EARLY + LATE) | SYSTEM.keys() | OS4_SERVICES.keys() | BUILD_ONLY
-    if ('oss_profile' in policy or 'os4_services' in policy or
+    if ('oss_profile' in policy or 'os4_services' in policy or 'system_connectivity' in policy or
             additions.intersection(policy['roots'])
             or any(o['name'].replace('-', '_') in additions for o in policy['ownership'])):
         raise ValueError('OSS module already selected or owned')
     result = copy.deepcopy(policy)
-    for name, providers in MEDIA_CLOCKS.items():
+    for name, providers in CLOCK_PROVIDERS.items():
         matches = [o for o in result['ownership'] if o['name'].replace('-', '_') == name]
-        if (len(matches) != 1 or matches[0]['partition'] != 'vendor_dlkm'
+        partition = 'vendor_dlkm' if name in MEDIA_CLOCKS else 'vendor_boot'
+        if (len(matches) != 1 or matches[0]['partition'] != partition
                 or matches[0]['source'] != 'source-build' or name in result['board_requires']):
             raise ValueError('unexpected base media clock policy: ' + name)
-        matches[0].update(partition='vendor_boot',
-                          reason='Sun media clock in both normal first-stage reference lists.')
+        if name in MEDIA_CLOCKS:
+            matches[0].update(partition='vendor_boot',
+                              reason='Sun media clock in both normal first-stage reference lists.')
         result['board_requires'][name] = {
             'modules': list(providers),
             'reason': 'Register RPMh clocks and supplies and the GCC bus clock first.'
-                      + (' Camera clock rates also use the camera CRM.' if name == 'camcc_sun' else '')}
+                      + (' Camera clock rates also use the camera CRM.' if name == 'camcc_sun' else '')
+                      + (' Display rate votes use the display CRM.' if name == 'dispcc_sun' else '')}
     result['oss_profile'] = PROFILE
     result['scope'] += '; source-built early services, fingerprint, camera, audio and full MCA subset, CPUSS v4 and DCVS monitors; runtime unverified'
     result['reference']['oss_placement'] = {
@@ -263,6 +272,9 @@ def extend(policy, *, os4_services=False):
             'name': name, 'source': 'source-build', 'partition': partition,
             'reason': 'Selected only in the reviewed HyperOS 4 normal load list.'
         } for name, partition in OS4_SERVICES.items())
+    if os4_connectivity:
+        from annibale_system_dlkm import add_connectivity
+        add_connectivity(result)
     result['board_requires']['llcc_perfmon'] = {
         'modules': ['qcom_aoss'], 'reason': 'The QDSS clock comes from AOSS.'}
     result['board_requires']['glink_pkt'] = {
@@ -311,7 +323,7 @@ def check_monitor_plan(modules, owners, builtins):
 
 def check_oss_plan(policy, modules, owners, board, builtins=()):
     if 'oss_profile' not in policy:
-        if 'os4_services' in policy:
+        if 'os4_services' in policy or 'system_connectivity' in policy:
             raise ValueError('OS4 services require a reviewed OSS profile')
         return
     if policy['oss_profile'] != PROFILE:
@@ -338,7 +350,7 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
         for provider in providers:
             if provider not in modules.get(consumer, {}).get('depends', ()):
                 raise ValueError(f'{consumer}: expected ELF dependency on {provider}')
-    for name, providers in MEDIA_CLOCKS.items():
+    for name, providers in CLOCK_PROVIDERS.items():
         if any(owners.get(item) != 'vendor_boot' for item in (name, 'clk_qcom', *providers)):
             raise ValueError('misplaced first-stage media clock or supplier: ' + name)
         if not set(providers).issubset(board.get(name, ())):
@@ -349,6 +361,8 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
         raise ValueError('glink_pkt: missing OSS board supplier qcom_q6v5_pas')
     check_monitor_plan(modules, owners, builtins)
     check_service_placement(policy, owners, builtins)
+    from annibale_system_dlkm import check_connectivity
+    check_connectivity(policy, modules, owners, builtins)
     if owners.get('typec_analog_acc_dlkm') != 'vendor_dlkm':
         raise ValueError('typec_analog_acc_dlkm: OSS profile requires vendor_dlkm ownership')
     alternatives = {'aw882xx_dlkm', 'fs19xx_dlkm', 'cs35l43_dlkm', 'tas25xx_dlkm'}
@@ -403,6 +417,8 @@ def check_board_alias(policy, name, aliases):
             raise ValueError(f'{name}: staged ELF lacks board alias {alias}')
         if name in MEDIA_CLOCKS and name != 'camcc_sun' and alias + '-v2' not in aliases:
             raise ValueError(f'{name}: staged ELF lacks board alias {alias}-v2')
+        if name == 'dispcc_sun' and alias + '_mx' not in aliases:
+            raise ValueError(f'{name}: staged ELF lacks board alias {alias}_mx')
         return alias
 
 
@@ -412,8 +428,11 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--os4-services', action='store_true',
                         help='add OS4-only early readahead and passive network accounting')
+    parser.add_argument('--os4-connectivity', action='store_true',
+                        help='add the reviewed system_dlkm subset with --os4-services')
     args = parser.parse_args()
-    result = extend(json.loads(args.base.read_text()), os4_services=args.os4_services)
+    result = extend(json.loads(args.base.read_text()), os4_services=args.os4_services,
+                    os4_connectivity=args.os4_connectivity)
     with args.output.open('x', encoding='utf-8') as out:
         json.dump(result, out, indent=2)
         out.write('\n')

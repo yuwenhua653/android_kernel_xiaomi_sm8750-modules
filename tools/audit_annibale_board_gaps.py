@@ -104,7 +104,7 @@ def evidence(keys, trees):
             'active_paths': dict(by_path)}
 
 
-def inspect(root, stages, trees, verified, builtin):
+def inspect(root, stages, trees, verified, builtin, system_reference=None):
     modules = verified['modules']
     cache = {}
     results = {}
@@ -112,7 +112,8 @@ def inspect(root, stages, trees, verified, builtin):
         for family in ('tfa', 'sia'):
             tag = mode + '-' + family
             stage = stages / tag
-            report = audit(root, stage, verified, builtin, mode == 'os4')
+            opts = {'system_reference': system_reference} if system_reference and mode == 'os4' else {}
+            report = audit(root, stage, verified, builtin, mode == 'os4', **opts)
             if report['audio_variant'] != family:
                 raise ValueError('audio family mismatch: ' + tag)
             ref = report['references'][rom]
@@ -149,6 +150,8 @@ def inspect(root, stages, trees, verified, builtin):
                             'missing': ref['no_same_name_build'], 'binding_counts': dict(counts),
                             'internal_table_counts': dict(internal),
                             'built_not_staged': rows}
+            if 'os4_system' in report:
+                results[tag]['os4_system'] = report['os4_system']
     return {'release': verified['release'], 'profiles': results, 'hardware_verified': False,
             'scope': 'OF aliases and non-exported tables are independent evidence. Do not sum the two counts.'}
 
@@ -157,12 +160,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ('kernel-out', 'module-stage', 'stages', 'devicetrees', 'dt-images'):
         parser.add_argument('--' + key, required=True, type=Path)
+    parser.add_argument('--os4-connectivity-reference', type=Path,
+                        help='OS4 system_dlkm module directory when OS4 stages include connectivity')
     args = parser.parse_args()
     sys.path.insert(0, str(args.devicetrees / 'tools'))
     kout = args.kernel_out.resolve()
     verified = verify(kout, args.module_stage.resolve())
     result = inspect(Path(__file__).resolve().parents[1], args.stages, indexes(args.dt_images),
-                     verified, kout / 'modules.builtin')
+                     verified, kout / 'modules.builtin', args.os4_connectivity_reference)
     print(json.dumps(result, sort_keys=True, indent=2))
 
 

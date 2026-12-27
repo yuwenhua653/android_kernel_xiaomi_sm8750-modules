@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from annibale_services import EARLY_SERVICES, LATE_SERVICES, SERVICE_DEPS
-from prepare_annibale_oss_policy import BOARD_IMPORTS, BOARD_LATE, MEDIA_CLOCKS, MONITORS, SUPPLIERS
+from prepare_annibale_oss_policy import BOARD_IMPORTS, BOARD_LATE, CLOCK_PROVIDERS, MEDIA_CLOCKS, MONITORS, SUPPLIERS
 from prepare_annibale_oss_policy import EARLY, MCA, PROFILE, PUMP_PATH, check_board_alias, check_oss_plan, extend
 from prepare_annibale_sla_policy import extend as extend_sla
 
@@ -90,6 +90,29 @@ class OssPolicyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'base media clock'):
                     extend(base)
 
+    def test_display_keeps_early_ownership_and_requires_both_aliases(self):
+        name = 'dispcc_sun'
+        alias = 'of:N*T*Cqcom,sun-dispcc'
+        for family in ('tfa', 'sia'):
+            base = self.base(family)
+            row = next(r for r in base['ownership'] if r['name'] == name)
+            self.assertEqual(row['partition'], 'vendor_boot')
+            for os4 in (False, True):
+                policy = extend(base, os4_services=os4)
+                self.assertEqual([r for r in policy['ownership'] if r['name'] == name], [row])
+                self.assertEqual(policy['roots'].count(name), base['roots'].count(name))
+                self.assertCountEqual(policy['board_requires'][name]['modules'],
+                                      ['clk_rpmh', 'rpmh_regulator', 'gcc_sun', 'crm_v2'])
+                self.assertEqual(BOARD_IMPORTS[name], ('clk_qcom',))
+                self.assertEqual(check_board_alias(policy, name, [alias, alias + '_mx']), alias)
+                for wrong in ([alias], [alias + '_mx'], [alias, alias + '-v2'],
+                              [alias, alias + '_mxC*'], [alias + 'C*', alias + '_mx']):
+                    with self.assertRaisesRegex(ValueError, 'lacks board alias'):
+                        check_board_alias(policy, name, wrong)
+            row['partition'] = 'vendor_dlkm'
+            with self.assertRaisesRegex(ValueError, 'base media clock'):
+                extend(base)
+
     def test_sun_v2_keeps_the_original_camera_alias_only(self):
         policy = extend(self.base('sia'))
         for stem in ('camcc', 'cambistmclkcc', 'evacc', 'videocc'):
@@ -119,7 +142,7 @@ class OssPolicyTests(unittest.TestCase):
             modules[name]['path'] = '/out/drivers/soc/qcom/' + subdir + name + '.ko'
             modules[name]['softdep'] = ['pre: qcom_scmi_client'] if name == 'memlat' else []
         check_oss_plan(policy, modules, owners, board)
-        for name, providers in MEDIA_CLOCKS.items():
+        for name, providers in CLOCK_PROVIDERS.items():
             for misplaced in (name, 'clk_qcom', *providers):
                 with self.assertRaisesRegex(ValueError, 'misplaced first-stage media clock'):
                     check_oss_plan(policy, modules, {**owners, misplaced: 'vendor_dlkm'}, board)

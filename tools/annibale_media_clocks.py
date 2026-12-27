@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Check the four Sun multimedia clock controllers after DT overlay application."""
+"""Check the five Sun multimedia clock controllers and display MX child."""
 import struct
 
 
@@ -14,18 +14,23 @@ CAM = '/soc/clock-controller@ade0000'
 BIST = '/soc/clock-controller@1760000'
 EVA = '/soc/clock-controller@abf0000'
 VIDEO = '/soc/clock-controller@aaf0000'
+DISPLAY = '/soc/clock-controller@af00000'
+DISPLAY_MX = DISPLAY + '/clock-controller@af02000'
+DISPLAY_CRM = '/soc/crm@af21000'
+DISPLAY_CRMC = '/soc/syscon@af27800'
 MX = DRV + '/rpmh-regulator-mxlvl/regulator-vdd-mxa-level'
 MM = DRV + '/rpmh-regulator-mmcxlvl/regulator-pm-v8i-s3-level'
 MXC = DRV + '/rpmh-regulator-mxclvl/regulator-pm-v8i-s6-level'
 VOTER = DRV + '/rpmh-regulator-mxclvl/regulator-pm-v8i-s6-mmcx-voter-level'
 CX = DRV + '/rpmh-regulator-cxlvl/regulator-pm-v6j-s1-mmcx-sup-level'
 
-# GCC selectors are GCC_{CAMERA,CAM_BIST_MCLK,EVA,VIDEO}_AHB_CLK in gcc-sun.h.
+# GCC selectors are GCC_{CAMERA,CAM_BIST_MCLK,EVA,VIDEO,DISP}_AHB_CLK in gcc-sun.h.
 CONTROLLERS = {
     CAM: ('camcc', 0x20000, 6, {'vdd_mm': MM, 'vdd_mx': MX, 'vdd_mxc': MXC}),
     BIST: ('cambistmclkcc', 0x6000, 5, {'vdd_mx': MX}),
     EVA: ('evacc', 0x10000, 17, {'vdd_mm': MM, 'vdd_mxc': MXC}),
     VIDEO: ('videocc', 0x10000, 167, {'vdd_mm': MM, 'vdd_mxc': MXC, 'vdd_mm_mxc_voter': VOTER}),
+    DISPLAY: ('dispcc', 0x20000, 15, {'vdd_mm': MM, 'vdd_mx': MX}),
 }
 RAILS = {
     MX: ('mx.lvl', 'pm_v8f_s8_level', None),
@@ -72,6 +77,7 @@ def check_clocks(nodes, active):
     # Match both generations, even when an extra node has the other revision.
     kinds = {('qcom,sun-' + name + suffix).encode(): path
              for path, (name, *_) in CONTROLLERS.items() for suffix in ('', '-v2')}
+    kinds[b'qcom,sun-dispcc_mx'] = DISPLAY_MX
     handles = {}
     invalid = (cells(0), cells(0xffffffff))
     for path, props in nodes.items():
@@ -128,7 +134,7 @@ def check_clocks(nodes, active):
 
     count = 0
     for path, (name, size, iface, supplies) in CONTROLLERS.items():
-        suffix = '-v2' if revision == 2 and path != CAM else ''
+        suffix = '-v2' if revision == 2 and path in (BIST, EVA, VIDEO) else ''
         clocks = [('bi_tcxo', RPMH, cells(0))]
         if path != BIST:
             clocks.append(('bi_tcxo_ao', RPMH, cells(1)))
@@ -143,6 +149,22 @@ def check_clocks(nodes, active):
                 {k + '-supply': ref(p) for k, p in supplies.items()}, 'supplies on ' + path)
         count += len(clocks)
     check(VIDEO, **{'#power-domain-cells': cells(1)})
+    check(DISPLAY, **{'#power-domain-cells': cells(1), 'qcom,disp_crm-crmc': ref(DISPLAY_CRMC)})
+    # The MX driver reuses the parent's regmap. The unit address alone does
+    # not identify an independent register region or a separate supply.
+    check(DISPLAY_MX, compatible=strings('qcom,sun-dispcc_mx'),
+          **{'clock-names': strings('bi_tcxo', 'sleep_clk'), '#clock-cells': cells(1)})
+    ref(DISPLAY_MX)
+    require(not any(k == 'reg' or k.endswith('-supply') for k in nodes[DISPLAY_MX]),
+            'unexpected independent resources on ' + DISPLAY_MX)
+    require(inputs(DISPLAY_MX) == [(RPMH, cells(0)), (SLEEP, b'')], 'display MX clock inputs')
+    count += 2
+    check(DISPLAY_CRMC, compatible=strings('syscon'), reg=cells(0xaf27800, 0x2000))
+    check(DISPLAY_CRM, compatible=strings('qcom,disp-crm-v2'), label=strings('disp_crm'),
+          clocks=ref(DISPLAY) + cells(6),
+          **{'reg-names': strings('base', 'crm_b', 'crm_b_pt', 'crm_c', 'crm_v', 'common')})
+    regions = nodes[DISPLAY_CRM].get('reg', b'')
+    require(len(regions) == 48 and regions[24:32] == nodes[DISPLAY_CRMC]['reg'], 'display CRM window')
     check(CRMC, compatible=strings('syscon'), reg=cells(0xadcd600, 0x2000))
     check(CAM, **{'qcom,cam_crm-crmc': ref(CRMC)})
     # The syscon and the fourth CRM resource describe the same register range.
@@ -151,7 +173,7 @@ def check_clocks(nodes, active):
           **{'reg-names': strings('base', 'crm_b', 'crm_b_pt', 'crm_c', 'crm_v', 'common')})
     regions = nodes[CRM].get('reg', b'')
     require(len(regions) == 48 and regions[24:32] == nodes[CRMC]['reg'], 'camera CRM window')
-    return {'revision': revision, 'controllers': len(CONTROLLERS), 'clock_inputs': count,
+    return {'revision': revision, 'controllers': len(CONTROLLERS), 'display_mx': 1, 'clock_inputs': count,
             'supply_links': sum(len(s) for _, _, _, s in CONTROLLERS.values())}
 
 
@@ -172,6 +194,17 @@ def negative_checks(nodes, active):
         (MM, 'pm_v8i_s3_level-parent-supply', nodes[CAM]['vdd_mx-supply']),
         (VIDEO, '#power-domain-cells', cells(0)), (CRM, 'clocks', cells(0, 51)),
         (CRMC, 'reg', cells(0xadcd600, 0x1000)), (CAM, 'qcom,cam_crm-crmc', cells(0)),
+        (DISPLAY, 'clocks', nodes[CAM]['clocks']), (DISPLAY, '#power-domain-cells', cells(0)),
+        (DISPLAY, 'vdd_mm-supply', nodes[DISPLAY]['vdd_mx-supply']),
+        (DISPLAY, 'qcom,disp_crm-crmc', nodes[CAM]['qcom,cam_crm-crmc']),
+        (DISPLAY_MX, 'compatible', strings('qcom,sun-dispcc_mx-v2')),
+        (DISPLAY_MX, 'status', strings('disabled')), (DISPLAY_MX, '#clock-cells', cells(0)),
+        (DISPLAY_MX, 'reg', cells(0xaf02000, 0x1000)),
+        (DISPLAY_MX, 'vdd_mx-supply', nodes[DISPLAY]['vdd_mx-supply']),
+        (DISPLAY_MX, 'clock-names', strings('sleep_clk', 'bi_tcxo')),
+        (DISPLAY_MX, 'clocks', nodes[DISPLAY_MX]['clocks'][:4] + cells(1) + nodes[DISPLAY_MX]['clocks'][8:]),
+        (DISPLAY_CRMC, 'reg', nodes[CRMC]['reg']), (DISPLAY_CRM, 'clocks', nodes[CRM]['clocks']),
+        (DISPLAY_CRM, 'reg', nodes[CRM]['reg']), (DISPLAY_CRM, 'label', strings('cam_crm')),
     ]
     for path, (name, *_) in CONTROLLERS.items():
         suffix = '' if b'-v2\0' in nodes[path]['compatible'] else '-v2'
@@ -191,6 +224,8 @@ CLOCK_MODULES = ('camcc_sun', 'cambistmclkcc_sun', 'evacc_sun', 'videocc_sun', '
 CLOCK_PM = frozenset(('__pm_runtime_idle', '__pm_runtime_resume',
                       'qcom_cc_really_probe', 'qcom_cc_runtime_init', 'qcom_cc_sync_state',
                       'qcom_cc_runtime_resume', 'qcom_cc_runtime_suspend'))
+DISPLAY_IMPORTS = frozenset(('devm_of_platform_populate', 'dev_get_regmap', 'clk_pongo_elu_pll_configure',
+                             'clk_rcg2_crmb_ops', '__platform_driver_register', 'platform_driver_unregister'))
 
 
 def check_clock_modules(config, plan, verified):
@@ -211,3 +246,9 @@ def check_clock_modules(config, plan, verified):
                 and not entry['softdep'], name + ' source or dependency')
         info, imports = module_info(path)
         require(info['name'] == [name] and CLOCK_PM.issubset(imports), name + ' PM interface')
+        if name == 'dispcc_sun':
+            require(DISPLAY_IMPORTS.issubset(imports), 'display MX or CRM interface')
+            order = parts['vendor_boot']
+            for supplier in ('clk_qcom', 'clk_rpmh', 'rpmh_regulator', 'gcc_sun', 'crm_v2'):
+                require(order.count(supplier) == 1 and order.index(supplier) < order.index(name),
+                        'missing or late display clock supplier ' + supplier)

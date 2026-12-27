@@ -104,6 +104,13 @@ def validate_dep(text, entries, verification, preloaded=()):
 
 
 def write_make_example(output, plan):
+    # The standalone stage and the ROM handoff use the same stage-relative paths.
+    # The latter nests the staged partitions under modules/ and keeps only entries.
+    stage_root = output / 'modules' if (output / 'modules').is_dir() else output
+    vendor = {module_name(Path(e['destination']).stem) for e in plan['entries']
+              if e['partition'] == 'vendor_dlkm'}
+    options = service_options({'oss_profile': PROFILE, 'os4_services': 'miscore' in vendor},
+                              'vendor_dlkm', vendor)
     lines = [
         '# REVIEW ONLY: partial normal-boot source qualification, not a full BoardConfig.',
         '# Copy/review into the device tree only after completing hardware coverage and init policy.',
@@ -111,16 +118,40 @@ def write_make_example(output, plan):
         'ifeq ($(strip $(ANNIBALE_MODULE_STAGE)),)',
         '$(error ANNIBALE_MODULE_STAGE must name the qualified module stage)', 'endif',
         '# Replace existing stock/prebuilt module owners; never append these lists.',
+        '# Match external policy against this partition only. Normalize module names as libmodprobe does.',
+        '_annibale_conflicts = $(filter !unreadable $(subst -,_,$(basename $(notdir $(1)))),'
+        """$(shell awk '$$1 == "$(2)" { n = $$2; sub(/[.]ko$$/, "", n); gsub(/-/, "_", n); print n }' """
+        """<'$(subst ','"'"',$(strip $(3)))' || echo !unreadable))""",
     ]
     for partition, prefix in (('vendor_boot', 'VENDOR_RAMDISK'),
                               ('system_dlkm', 'SYSTEM'), ('vendor_dlkm', 'VENDOR')):
         variable = f'BOARD_{prefix}_KERNEL_MODULES'
-        lines += [f'ifneq ($(strip $({variable}) $({variable}_LOAD)),)',
+        lines += [f'ifneq ($(strip $({variable}) $({variable}_LOAD) $({variable}_ARCHIVE)),)',
                   f'$(error Existing {prefix} module owner must be reviewed and removed)', 'endif']
         paths = [f'$(ANNIBALE_MODULE_STAGE)/{e["destination"]}' for e in plan['entries']
                  if e['partition'] == partition]
         continuation = ' ' + chr(92) + '\n    '
         lines += [variable + ' :=' + continuation + continuation.join(paths), f'{variable}_LOAD := $({variable})']
+        relative = f'{partition}/lib/modules/modules.options'
+        staged = stage_root / relative
+        expected = options if partition == 'vendor_dlkm' else ''
+        if staged.is_symlink() or (staged.exists() != bool(expected)) or (
+                expected and (not staged.is_file() or staged.read_bytes() != expected.encode())):
+            raise ValueError(f'missing or unexpected staged {relative}')
+        for kind in ('blocklist', 'options'):
+            owner = f'{variable}_{kind.upper()}_FILE'
+            if kind == 'options' and expected:
+                # Android's build-image-kernel-modules-dir accepts one options source.
+                source = f'$(ANNIBALE_MODULE_STAGE)/{relative}'
+                lines += [f'ifeq ($(strip $({owner})),)', f'{owner} := {source}', 'endif',
+                          f'ifneq ($(strip $({owner})),{source})',
+                          f'$(error {owner} must use the staged modules.options)', 'endif']
+                continue
+            lines += [f'ifneq ($(strip $({owner})),)',
+                      f'_annibale_bad := $(call _annibale_conflicts,$({variable}_LOAD),{kind},$({owner}))',
+                      'ifneq ($(_annibale_bad),)',
+                      f'$(error {owner} conflicts with the staged plan: $(_annibale_bad))',
+                      'endif', 'endif']
     lines += ['# Modules were already stripped and checked by this staging tool.',
               'BOARD_DO_NOT_STRIP_VENDOR_RAMDISK_MODULES := true',
               'BOARD_DO_NOT_STRIP_VENDOR_MODULES := true',
