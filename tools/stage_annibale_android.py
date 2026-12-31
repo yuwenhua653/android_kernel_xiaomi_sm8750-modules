@@ -123,7 +123,8 @@ def write_make_example(output, plan):
         '# Replace existing stock/prebuilt module owners; never append these lists.',
         '# Match external policy against this partition only. Normalize module names as libmodprobe does.',
         '_annibale_conflicts = $(filter !unreadable $(subst -,_,$(basename $(notdir $(1)))),'
-        """$(shell awk '$$1 == "$(2)" { n = $$2; sub(/[.]ko$$/, "", n); gsub(/-/, "_", n); print n }' """
+        """$(shell awk '$$1 == "$(2)" || ("$(2)" == "options" && $$1 == "dyn_options") """
+        """{ n = $$2; sub(/^.*[/]/, "", n); sub(/[.]ko$$/, "", n); gsub(/-/, "_", n); print n }' """
         """<'$(subst ','"'"',$(strip $(3)))' || echo !unreadable))""",
     ]
     if recovery:
@@ -153,6 +154,14 @@ def write_make_example(output, plan):
                       'ifeq ($(and $(BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD),'
                       '$(BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD)),)',
                       '$(error Missing normal or recovery module list)', 'endif']
+            if recovery_touch(recovery):
+                # A charger list can use the same index. Its basename requests
+                # must stay within the normal first-stage dependency closure.
+                lines += [
+                    'ifneq ($(filter-out $(notdir $(BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD)),'
+                    '$(notdir $(BOARD_VENDOR_RAMDISK_CHARGER_KERNEL_MODULES_LOAD) '
+                    '$(BOARD_VENDOR_KERNEL_RAMDISK_CHARGER_KERNEL_MODULES_LOAD))),)',
+                    '$(error Charger list must not request recovery-only modules)', 'endif']
         else:
             lines += [variable + ' :=' + continuation + continuation.join(paths), f'{variable}_LOAD := $({variable})']
         relative = f'{partition}/lib/modules/modules.options'

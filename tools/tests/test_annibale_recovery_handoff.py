@@ -90,8 +90,26 @@ all:
         self.assertEqual(lines[-2:], ['modules/vendor_boot/lib/modules/modules.options', 'vendor='])
         for value in ('', 'other'):
             self.assertNotEqual(self.make('BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE=' + value).returncode, 0)
-        (self.out / 'other').write_text('options goodix-core recovery_coords=1\n')
-        self.assertNotEqual(self.make('BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE=other').returncode, 0)
+        for value in ('options goodix-core recovery_coords=1',
+                      'options /vendor/lib/modules/goodix_core.ko recovery_coords=1',
+                      'dyn_options /vendor/lib/modules/goodix-core.ko root unused'):
+            (self.out / 'other').write_text(value + '\n')
+            run = self.make('BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE=other')
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn('goodix_core', run.stderr)
+
+    @patch('annibale_recovery_handoff.module_info')
+    def test_touch_options_are_not_shared_with_charger_modules(self, info):
+        self.add_touch()
+        info.return_value = ({'name': ['goodix_core'], 'parmtype': ['recovery_coords:bool']}, {})
+        self.generate()
+        for prefix in ('VENDOR_RAMDISK', 'VENDOR_KERNEL_RAMDISK'):
+            owner = 'BOARD_' + prefix + '_CHARGER_KERNEL_MODULES_LOAD='
+            self.assertEqual(self.make(owner + 'dir/gcc-sun.ko').returncode, 0)
+            for extra in ('goodix-core', 'dir/goodix_core.ko', 'xiaomi_touch.ko', 'unknown.ko'):
+                result = self.make(owner + 'gcc-sun.ko ' + extra)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Charger list', result.stderr)
 
     @patch('annibale_recovery_handoff.module_info')
     def test_rejects_old_modules_or_leaked_parameter(self, info):
