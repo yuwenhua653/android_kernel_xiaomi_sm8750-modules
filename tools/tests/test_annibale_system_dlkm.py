@@ -18,10 +18,14 @@ def base(family):
                        f'annibale-spu-{family}-partitions.json').read_bytes())
 
 
-def records():
-    return {n: dict(path='/out/kernel/' + path + '.ko', depends=deps.split(),
+def records(root='/out/kernel/'):
+    rows = {n: dict(path=root + path + '.ko', depends=deps.split(),
                     softdep=[], firmware=sorted(FIRMWARE) if n == 'r8152' else [])
             for n, (path, deps) in NETWORK.items()}
+    for name, path in [('rfkill', 'net/rfkill/rfkill.ko'), ('libarc4', 'lib/crypto/libarc4.ko'),
+                       ('zram', 'drivers/block/zram/zram.ko'), ('zsmalloc', 'mm/zsmalloc.ko')]:
+        rows[name] = {'path': root + path}
+    return rows
 
 
 def owners(policy):
@@ -29,6 +33,15 @@ def owners(policy):
 
 
 class ConnectivityTests(unittest.TestCase):
+    def test_arbitrary_output_name_with_a_single_verified_kernel_root(self):
+        policy = extend(base('tfa'), os4_services=True, os4_connectivity=True)
+        check_connectivity(policy, records('/work/obj/'), owners(policy), set())
+        for name in ('rfkill', 'libarc4', 'zram', 'zsmalloc', *NETWORK):
+            rows = records()
+            rows[name]['path'] = rows[name]['path'].replace('/out/', '/other/')
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check_connectivity(policy, rows, owners(policy), set())
+
     def test_two_families_and_independent_selection(self):
         for family in ('tfa', 'sia'):
             before = base(family)

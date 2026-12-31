@@ -1023,6 +1023,7 @@ int goodix_htc_enable_empty_int(bool en);
 #ifdef CONFIG_TOUCH_FACTORY_BUILD
 void ts_test_cmd_enable(bool en);
 #endif
+bool goodix_recovery_coords_enabled(void);
 void goodix_ts_report_finger(struct input_dev *dev,
 							 struct goodix_touch_data *touch_data);
 

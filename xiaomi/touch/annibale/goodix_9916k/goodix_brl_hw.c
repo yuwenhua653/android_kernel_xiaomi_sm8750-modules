@@ -1361,12 +1361,11 @@ static int brl_esd_check(struct goodix_ts_core *cd)
 #define POINT_TYPE_STYLUS			0x03
 #define GOODIX_LRAGETOUCH_EVENT		0x10
 
-static u8 eve_type;
-
-
-static void goodix_parse_finger(struct goodix_touch_data *touch_data,
+static int goodix_parse_finger(const struct goodix_ts_core *cd,
+				struct goodix_touch_data *touch_data,
 				u8 *buf, int touch_num)
 {
+	const struct goodix_ts_board_data *board = &cd->board_data;
 	unsigned int id = 0, x = 0, y = 0, w = 0;
 	u8 *coor_data;
 	int i;
@@ -1376,8 +1375,11 @@ static void goodix_parse_finger(struct goodix_touch_data *touch_data,
 	coor_data = &buf[IRQ_EVENT_HEAD_LEN];
 
 #ifdef TOUCH_FOD_SUPPORT
-	if (eve_type == 0x88 || (eve_type == 0x80 && goodix_core_data->fod_finger)) {
-		touch_data->overlay = coor_data[touch_num * 8 + 2];
+	if (buf[0] == GOODIX_POWERON_FOD_EVENT ||
+	    (buf[0] == GOODIX_TOUCH_EVENT && cd->fod_finger)) {
+		if (touch_num && buf[0] == GOODIX_POWERON_FOD_EVENT)
+			touch_data->overlay = coor_data[touch_num * BYTES_PER_POINT +
+						       COOR_DATA_CHECKSUM_SIZE];
 		if (coor_data[1] != 0)
 			touch_data->fod_id = (coor_data[0] >> 4) & 0x0F;
 	}
@@ -1386,13 +1388,16 @@ static void goodix_parse_finger(struct goodix_touch_data *touch_data,
 	for (i = 0; i < touch_num; i++) {
 		id = (coor_data[0] >> 4) & 0x0F;
 		touch_data->t_id = id;
-		if (id >= GOODIX_MAX_TOUCH) {
-			ts_err("invalid finger id =%d", id);
-			touch_data->touch_num = 0;
-			return;
+		if (id >= GOODIX_MAX_TOUCH || (cur_finger_map & (1U << id))) {
+			ts_err("invalid or duplicate finger id =%d", id);
+			return -EINVAL;
 		}
 		x = le16_to_cpup((__le16 *)(coor_data + 2));
 		y = le16_to_cpup((__le16 *)(coor_data + 4));
+		/* ABS_MT_POSITION maxima are inclusive and in scaled units. */
+		if ((u64)x * board->super_resolution_factor > board->panel_max_x ||
+		    (u64)y * board->super_resolution_factor > board->panel_max_y)
+			return -EINVAL;
 		w = le16_to_cpup((__le16 *)(coor_data + 6));
 		touch_data->coords[id].status = TS_TOUCH;
 		touch_data->coords[id].x = x;
@@ -1412,6 +1417,7 @@ static void goodix_parse_finger(struct goodix_touch_data *touch_data,
 
 	pre_finger_map = cur_finger_map;
 	touch_data->touch_num = touch_num;
+	return 0;
 }
 
 static unsigned int goodix_pen_btn_code[] = {BTN_STYLUS, BTN_STYLUS2};
@@ -1459,16 +1465,14 @@ static int goodix_touch_handler(struct goodix_ts_core *cd,
 	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
 	struct goodix_touch_data *touch_data = &ts_event->touch_data;
 	struct goodix_pen_data *pen_data = &ts_event->pen_data;
-	static u8 buffer[IRQ_EVENT_HEAD_LEN +
-			BYTES_PER_POINT * GOODIX_MAX_TOUCH + 2 + 8];
+	u8 buffer[IRQ_EVENT_HEAD_LEN +
+		  BYTES_PER_POINT * GOODIX_MAX_TOUCH + COOR_DATA_CHECKSUM_SIZE + 8] = {};
 	u8 touch_num = 0;
 	int ret = 0;
 	u8 point_type = 0;
 	static u8 pre_finger_num;
 	static u8 pre_pen_num;
 
-	/* clean event buffer */
-	memset(ts_event, 0, sizeof(*ts_event));
 	/* copy pre-data to buffer */
 	memcpy(buffer, pre_buf, pre_buf_len);
 
@@ -1516,7 +1520,7 @@ static int goodix_touch_handler(struct goodix_ts_core *cd,
 		/* stylus info */
 		if (pre_finger_num) {
 			ts_event->event_type = EVENT_TOUCH;
-			goodix_parse_finger(touch_data, buffer, 0);
+			goodix_parse_finger(cd, touch_data, buffer, 0);
 			pre_finger_num = 0;
 		} else {
 			pre_pen_num = 1;
@@ -1530,9 +1534,24 @@ static int goodix_touch_handler(struct goodix_ts_core *cd,
 			goodix_parse_pen(pen_data, buffer, 0);
 			pre_pen_num = 0;
 		} else {
+#ifdef TOUCH_FOD_SUPPORT
+			/* For two contacts the pre-read ends at the checksum.
+			 * The optional width follows it and is not part of that
+			 * checksum. A missing width must not discard contacts.
+			 */
+			if (touch_num == 2 && buffer[0] == GOODIX_POWERON_FOD_EVENT &&
+			    !goodix_recovery_coords_enabled() &&
+			    hw_ops->read(cd, misc->touch_data_addr + pre_buf_len,
+					 &buffer[pre_buf_len], 1))
+				buffer[pre_buf_len] = 0;
+#endif
+			ret = goodix_parse_finger(cd, touch_data, buffer, touch_num);
+			if (ret) {
+				/* Never report just the valid prefix of a bad frame. */
+				memset(touch_data, 0, sizeof(*touch_data));
+				return ret;
+			}
 			ts_event->event_type = EVENT_TOUCH;
-			goodix_parse_finger(touch_data,
-					buffer, touch_num);
 			pre_finger_num = touch_num;
 		}
 	}
@@ -1611,6 +1630,10 @@ static int brl_event_handler(struct goodix_ts_core *cd,
 	}
 #endif
 
+	/* The IRQ thread reuses this object. Status-only packets and unknown
+	 * requests must never replay the previous coordinates or reset.
+	 */
+	memset(ts_event, 0, sizeof(*ts_event));
 	pre_read_len = IRQ_EVENT_HEAD_LEN +
 		BYTES_PER_POINT * 2 + COOR_DATA_CHECKSUM_SIZE;
 	ret = hw_ops->read(cd, misc->touch_data_addr,
@@ -1631,12 +1654,6 @@ static int brl_event_handler(struct goodix_ts_core *cd,
 	event_status = pre_buf[0];
 	ts_debug("touch_head %*ph", IRQ_EVENT_HEAD_LEN, pre_buf);
 
-#ifdef TOUCH_FOD_SUPPORT
-	if (event_status & GOODIX_POWERON_FOD_EVENT) {
-		cd->eventsdata = event_status;
-		eve_type = event_status;
-	}
-#endif
 	if (event_status == 0) {
 		ts_event->event_type = EVENT_INVALID;
 		ts_debug("Invalid event status");
@@ -1651,14 +1668,21 @@ static int brl_event_handler(struct goodix_ts_core *cd,
 		}
 	}
 
+#ifdef TOUCH_FOD_SUPPORT
+	/* A rejected coordinate frame must not change the last FOD state. */
+	if (event_status & GOODIX_POWERON_FOD_EVENT)
+		cd->eventsdata = event_status;
+#endif
 	if (event_status & GOODIX_REQUEST_EVENT) {
-		ts_event->event_type = EVENT_REQUEST;
-		if (pre_buf[2] == BRL_REQUEST_CODE_CONFIG)
+		if (pre_buf[2] == BRL_REQUEST_CODE_CONFIG) {
 			ts_event->request_code = REQUEST_TYPE_CONFIG;
-		else if (pre_buf[2] == BRL_REQUEST_CODE_RESET)
+			ts_event->event_type = EVENT_REQUEST;
+		} else if (pre_buf[2] == BRL_REQUEST_CODE_RESET) {
 			ts_event->request_code = REQUEST_TYPE_RESET;
-		else
+			ts_event->event_type = EVENT_REQUEST;
+		} else {
 			ts_debug("unsupported request code 0x%x", pre_buf[2]);
+		}
 	}
 	if (event_status & GOODIX_GESTURE_EVENT) {
 		ts_event->event_type = EVENT_GESTURE;

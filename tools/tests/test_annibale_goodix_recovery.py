@@ -18,7 +18,7 @@ SYS = (TOUCH / 'xiaomi/xiaomi_touch_sys.c').read_text()
 
 
 def function(code, name):
-    m = re.search(r'^(?:static )?(?:int|void|u32) ' + name + r'\([^;]+?\n\{', code, re.M)
+    m = re.search(r'^(?:static )?(?:int|void|u32|bool) ' + name + r'\([^;]+?\n\{', code, re.M)
     if not m:
         raise AssertionError(name)
     return code[m.start():code.index('\n}', m.start()) + 2]
@@ -34,10 +34,21 @@ class GoodixRecoveryTests(unittest.TestCase):
         self.assertIn('static bool recovery_coords;', CORE)
         self.assertIn('module_param(recovery_coords, bool, 0444);', CORE)
         probe = function(CORE, 'goodix_ts_probe')
+        dt_error = probe[probe.index('ret = goodix_parse_dt('):probe.index('core_data->hw_ops =')]
+        self.assertRegex(dt_error, r'if \(ret == -EPROBE_DEFER\)\s+goto err_out;')
+        self.assertNotIn('ret = -EINVAL;', dt_error)
+        pins = probe[probe.index('ret = goodix_ts_pinctrl_init('):probe.index('ret = goodix_ts_power_on(')]
+        self.assertEqual(len(re.findall(r'if \(ret == -EPROBE_DEFER\)\s+goto err_out;', pins)), 2)
+        self.assertLess(probe.index('goodix_ts_map_irq('), probe.index('goodix_ts_power_init('))
+        self.assertIn('goodix_ts_put_failed_supplies(core_data);', probe[probe.index('err_out:'):])
+        later = probe.index('ret = goodix_start_later_init(')
+        for name in ('goodix_tools_init(', 'goodix_ts_register_notifier(', 'device_init_wakeup('):
+            self.assertGreater(probe.index(name), later)
+        self.assertRegex(probe[later:], r'goodix_modules.core_data = NULL;\s+'
+                         r'goodix_ts_power_off\(core_data\);\s+goto err_out;')
         self.assertRegex(probe, r'(?s)goodix_parse_dt\(.*->dev_confirm\(core_data\);.*'
                          r'if \(recovery_coords\) \{\s+if \(!ret\)\s+ret = goodix_recovery_start'
-                         r'.*?if \(!ret\)\s+return 0;.*?goto err_out;.*?goodix_tools_init\('
-                         r'.*goodix_start_later_init\(')
+                         r'.*?if \(!ret\)\s+return 0;.*?goto err_out;.*?goodix_start_later_init\(')
         self.assertRegex(function(CORE, 'goodix_ts_stage2_init'),
                          r'(?s)goodix_ts_irq_setup\(cd\).*if \(recovery_coords\)\s+return 0;'
                          r'.*goodix_ts_sysfs_init\(cd\).*schedule_work\(&cd->self_check_work\)')
@@ -51,15 +62,17 @@ class GoodixRecoveryTests(unittest.TestCase):
         types = [declaration(HEADER, name) for name in (
             'goodix_fw_version', 'goodix_ts_cmd', 'ts_event_type', 'ts_request_type',
             'goodix_ts_coords', 'goodix_touch_data', 'goodix_ts_event',
-            'goodix_core_init_stage', 'SYNC_MODE')]
-        constants = HW[HW.index('#define IRQ_EVENT_HEAD_LEN'):HW.index('static void goodix_parse_finger')]
-        parts = [constants, declaration(HW, 'brl_request_code')]
+            'goodix_core_init_stage', 'SYNC_MODE', 'goodix_ts_board_data')]
+        constants = HW[HW.index('#define IRQ_EVENT_HEAD_LEN'):HW.index('static int goodix_parse_finger')]
+        parts = [constants, declaration(HW, 'brl_request_code'), function(CORE, 'goodix_recovery_coords_enabled')]
         for code, names in (
             (UTIL, ('goodix_append_checksum', 'checksum_cmp')),
             (HW, ('brl_power_on', 'brl_irq_enbale', 'goodix_htc_enable_touch_raw', 'goodix_htc_enable_touch_coord',
                   'goodix_htc_enable', 'goodix_parse_finger', 'goodix_touch_handler',
                   'brl_event_handler', 'brl_suspend')),
-            (CORE, ('goodix_ts_report_finger', 'goodix_ts_release_connects',
+            (CORE, ('goodix_parse_dt_resolution', 'goodix_parse_dt', 'goodix_ts_irq_setup', 'goodix_ts_pinctrl_init',
+                    'goodix_ts_map_irq', 'goodix_ts_put_failed_supplies',
+                    'goodix_ts_report_finger', 'goodix_ts_release_connects',
                     'goodix_recovery_coordinates', 'goodix_ts_request_handle',
                     'goodix_recovery_quiesce', 'goodix_recovery_restore', 'goodix_ts_esd_work',
                     'goodix_recovery_display', 'goodix_recovery_start', 'goodix_recovery_stop'))):

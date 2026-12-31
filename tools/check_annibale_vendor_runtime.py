@@ -12,7 +12,10 @@ from pathlib import Path
 import shlex
 
 from annibale_ramdisk import require
+from annibale_recovery import DEFERRED, check_indexes
+from annibale_recovery_handoff import RAMDISK, recovery_modules, recovery_touch
 from build_annibale_native_images import check_fstab
+from plan_annibale_modules import PARTITIONS, module_name, softdeps
 from prepare_annibale_rom_handoff import LOADER_RUNTIME_PACKAGES
 from verify_annibale_modules import module_info
 from annibale_module_parameters import module_parameters
@@ -112,23 +115,96 @@ def check_firmware(ueventd, directories, fstab):
     return {'search_paths':paths[0], 'fstab_rows':len(rows), 'firmware_bytes_verified':False}
 
 
-def module_inventory(handoff):
+def handoff_inventory(handoff, *, expected_release=None):
+    """Return the normal owners and the separately validated first-stage recovery order."""
+    stage = handoff / 'modules'
+    early = stage / RAMDISK
+    recovery_list = early / 'modules.load.recovery'
+    has_recovery = recovery_list.exists() or recovery_list.is_symlink()
+    normal_count = 0
+    entries = []
     inventory = {}
-    for partition in ('vendor_boot', 'system_dlkm', 'vendor_dlkm'):
-        directory = handoff / 'modules' / partition / 'lib/modules'
-        require(directory.is_dir(), 'missing handoff module directory: '+partition)
-        loaded = (directory / 'modules.load').read_text().splitlines()
-        for path in sorted(directory.glob('*.ko')):
-            info, _ = module_info(path)
-            name = path.stem.replace('-', '_')
+    vermagic = None
+    versions = {}
+    dependencies = {}
+    soft = {}
+    for partition in PARTITIONS:
+        directory = stage / partition / 'lib/modules'
+        require(directory.is_dir() and not directory.is_symlink(), 'missing handoff module directory: '+partition)
+        load = directory / 'modules.load'
+        require(load.is_file() and not load.is_symlink(), 'missing or linked module list: '+partition)
+        loaded = load.read_text().splitlines()
+        present = {p.name for p in directory.glob('*.ko')}
+        require(loaded and len(loaded) == len(set(loaded)) and set(loaded) <= present,
+                'invalid normal module list: '+partition)
+        # Preserve modules.load order for Make. Unlisted late modules remain
+        # visible to the init audit, but never mark recovery copies preloaded.
+        if directory == early:
+            normal_count = len(loaded)
+        extra = [] if directory == early and has_recovery else sorted(present.difference(loaded))
+        for filename in loaded + extra:
+            path = directory / filename
+            require(path.is_file() and not path.is_symlink(), 'missing or linked module: '+filename)
+            info, imports = module_info(path)
+            name = module_name(path.stem)
+            require(info['name'] == [name], 'handoff ELF name mismatch: '+filename)
             require(name not in inventory, 'duplicate handoff module: '+name)
+            if vermagic is None:
+                vermagic = info['vermagic'][0]
+                require(vermagic.split() and
+                        (expected_release is None or vermagic.split()[0] == expected_release),
+                        'wrong handoff kernel release')
+            require(info['vermagic'] == [vermagic], 'mixed handoff vermagic: '+name)
+            # A handoff has no Module.symvers. Shared versioned imports must
+            # still agree across partitions, including module_layout.
+            for symbol, crc in imports.items():
+                require(versions.setdefault(symbol, crc) == crc, 'handoff import CRC differs: '+symbol)
+            dependencies[name] = {module_name(dep) for dep in info['depends'][0].split(',') if dep}
+            soft[name] = softdeps(info.get('softdep', ()))
             parameters = module_parameters(path)
             inventory[name] = {'partition': partition, 'filename': path.name,
                 'parameters': sorted(parameters),
                 'parameter_metadata': parameters,
                 'preloaded': path.name in loaded,
                 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
-    return inventory
+            entries.append({'name': name, 'partition': partition,
+                            'destination': path.relative_to(stage).as_posix(),
+                            'installed_sha256': inventory[name]['sha256']})
+    for name, required in dependencies.items():
+        require(required <= inventory.keys(), 'unresolved handoff dependency: '+name)
+    recovery = recovery_modules(stage, entries)
+    if recovery:
+        # recovery_modules checks the exact early file set, ordered prefix,
+        # vendor ownership, byte identity, and Goodix parameter isolation.
+        for filename in recovery[normal_count:]:
+            name = module_name(Path(filename).stem)
+            require(inventory[name]['preloaded'], 'recovery copy lacks normal load owner: '+name)
+        require(not DEFERRED.intersection(module_name(Path(n).stem) for n in recovery),
+                'unreviewed recovery charging driver')
+        for index in ('modules.dep', 'modules.softdep'):
+            require((early / index).is_file() and not (early / index).is_symlink(),
+                    'missing or linked recovery index: '+index)
+        # Cross-check the generated indexes against ELF, so a truncated
+        # modules.dep line cannot silently drop an essential provider.
+        selected = {module_name(Path(n).stem) for n in recovery}
+        edges = []
+        for name in selected:
+            require(dependencies[name] <= selected, 'recovery dependency not staged: '+name)
+            for dep in dependencies[name]:
+                edges.append({'before': dep, 'after': name, 'kind': 'hard'})
+            for mode, targets in soft[name].items():
+                for dep in targets:
+                    if dep not in inventory:  # built-in providers have no .ko
+                        continue
+                    require(dep in selected, 'recovery soft dependency not staged: '+name)
+                    before, after = (dep, name) if mode == 'pre' else (name, dep)
+                    edges.append({'before': before, 'after': after, 'kind': 'soft-'+mode})
+        check_indexes(early, recovery, normal_count, plan={'ordering_edges': edges})
+    return inventory, recovery
+
+
+def module_inventory(handoff):
+    return handoff_inventory(handoff)[0]
 
 
 def check_module_actions(files, inventory):
@@ -228,6 +304,9 @@ def check_module_actions(files, inventory):
                     if directory in directories and module['partition'] != directories[directory]:
                         issue('module_partition_mismatch', module=name, packaged=module['partition'])
                     for param in params:
+                        if name == 'goodix_core' and param.replace('-', '_') == 'recovery_coords':
+                            issue('recovery_option_outside_first_stage', module=name, parameter=param)
+                            continue
                         if param not in module['parameters']:
                             issue('unsupported_module_parameter', module=name, parameter=param)
                     if remove and module['preloaded']:
@@ -274,7 +353,14 @@ def main():
     result.update(status='scoped_vendor_runtime_passed',runtime_verified=False,rom_built=False,
                   runtime_packages=list(LOADER_RUNTIME_PACKAGES),init_files_checked=len(files),
                   init_sha256={n:hashlib.sha256(t.encode()).hexdigest() for n,t in files.items()})
-    result['module_actions'] = check_module_actions(files, module_inventory(args.handoff))
+    inventory, recovery = handoff_inventory(args.handoff)
+    result['module_actions'] = check_module_actions(files, inventory)
+    result['normal_module_count'] = len(inventory)
+    if recovery:
+        early = sum(m['partition'] == 'vendor_boot' for m in inventory.values())
+        result['recovery'] = {'module_count': len(recovery), 'vendor_copies': len(recovery) - early,
+                              'touch': recovery_touch(recovery), 'boot_verified': False,
+                              'charging_qualified': False}
     result['all_service_owners'] = check_service_owners(files)
     if result['module_actions']['issues']:
         result['status'] = 'vendor_module_actions_need_review'

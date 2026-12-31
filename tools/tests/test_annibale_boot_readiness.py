@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 import hashlib
+import json
 from pathlib import Path
 import struct
 import sys
@@ -94,9 +95,111 @@ class Candidate(unittest.TestCase):
 class ReadOnlyCapture(unittest.TestCase):
     def test_device_selection_rejects_unauthorized_multiple_and_absent(self):
         self.assertEqual(capture.choose_device('List of devices attached\nABC device\n'), 'ABC')
-        for rows in ('', 'ABC unauthorized', 'ABC offline', 'A device\nB device'):
+        for rows in ('', 'ABC unauthorized', 'ABC offline', 'ABC sideload',
+                     'A device\nB device', 'A device\nB recovery'):
+            with self.assertRaises(ValueError):
+                capture.choose_transport('List of devices attached\n' + rows, allow_recovery=True)
             with self.assertRaises(ValueError):
                 capture.choose_device('List of devices attached\n' + rows)
+        recovery = 'List of devices attached\nABC recovery\n'
+        with self.assertRaises(ValueError):
+            capture.choose_device(recovery)
+        self.assertEqual(capture.choose_transport(recovery, allow_recovery=True), ('ABC', 'recovery'))
+        with self.assertRaises(ValueError):
+            capture.choose_transport('ABC device\nDEF recovery', allow_recovery=True)
+
+    def test_phase_uses_runtime_evidence_not_loader_flags(self):
+        phase = capture.boot_phase
+        self.assertEqual(phase({}, 'recovery'), 'recovery')
+        self.assertEqual(phase({'init.svc.recovery': 'running'}, 'device'), 'recovery')
+        self.assertEqual(phase({'ro.boot.mode': 'recovery'}, 'device'), 'recovery')
+        self.assertEqual(phase({'init.svc.fastbootd': 'running'}, 'recovery'), 'fastbootd')
+        self.assertEqual(phase({'ro.bootmode': 'charger'}, 'device'), 'charger')
+        self.assertEqual(phase({'init.svc.zygote': 'running'}, 'device'), 'android_starting')
+        self.assertEqual(phase({'sys.boot_completed': '1', 'vendor.all.modules.ready': ''}, 'device'),
+                         'android_boot_completed')
+        self.assertEqual(phase({'vendor.all.modules.ready': '1', 'ro.boot.force_normal_boot': '1',
+                                'init.svc.fastbootd': 'stopped'}, 'device'), 'unknown')
+        self.assertEqual(phase({'sys.boot_completed': '1'}, 'recovery'), 'conflicting')
+        self.assertEqual(phase({'init.svc.fastbootd': 'running', 'ro.boot.mode': 'charger'}, 'device'),
+                         'conflicting')
+
+    def test_mixed_build_and_conflicting_device_do_not_match(self):
+        baseline = Path(__file__).resolve().parents[2] / 'Documentation/xiaomi/annibale-os406-live-baseline.json'
+        props = json.loads(baseline.read_bytes())['identity']
+        self.assertTrue(capture.assess(props, [])['firmware_matches_baseline'])
+        props['ro.vendor.build.fingerprint'] = 'other'
+        self.assertFalse(capture.assess(props, [])['firmware_matches_baseline'])
+        self.assertTrue(capture.matches_device({'ro.product.vendor.device': 'annibale'}))
+        self.assertFalse(capture.matches_device({'ro.product.odm.device': 'annibale'}))
+        for name in ('ro.product.vendor.device', 'ro.product.odm.device'):
+            values = {**props, name: 'other'}
+            def fake(argv):
+                self.assertEqual(argv[4], 'getprop')
+                return {'status': 'ok', 'stdout': values.get(argv[-1], ''), 'stderr': ''}
+            with patch.object(capture, 'execute', fake):
+                report = capture.capture('adb', 'TEST_SERIAL')
+            self.assertFalse(report['assessment']['device_matches'])
+
+    def test_binding_pairs_require_both_addresses_on_the_same_driver_and_bus(self):
+        result = capture.driver_bindings({'tfa98xx': '2-0036\n3-0034', 'sipa': '7-006e\n7-006c',
+                                         'sc8581_charger_pump': 'bind\nunbind'})
+        self.assertFalse(result['tfa98xx_pair_bound'])
+        self.assertTrue(result['sipa_pair_bound'])
+        self.assertFalse(result['pump_driver_bound_at_006e'])
+        result = capture.driver_bindings({'tfa98xx': '4-0036\n4-0034', 'sipa': None,
+                                         'sc8581_charger_pump': '8-006e'})
+        self.assertTrue(result['tfa98xx_pair_bound'])
+        self.assertIsNone(result['sipa_pair_bound'])
+        self.assertTrue(result['pump_driver_bound_at_006e'])
+        self.assertEqual(result['pump_model'], 'unknown')
+        self.assertFalse(result['amplifier_hardware_verified'])
+
+    def test_recovery_option_in_android_or_charger_is_flagged(self):
+        for phase, props in [('android_boot_completed', {'sys.boot_completed': '1'}),
+                             ('charger', {'ro.bootmode': 'charger'}),
+                             ('recovery', {'ro.bootmode': 'recovery'}),
+                             ('unknown', {})]:
+            for value in ('Y', 'N', ''):
+                def fake(argv):
+                    fields = {'ro.product.device': 'annibale', **props,
+                              '/sys/module/goodix_core/parameters/recovery_coords': value}
+                    return {'status': 'ok', 'stdout': fields.get(argv[-1], ''), 'stderr': ''}
+                with patch.object(capture, 'execute', fake):
+                    result = capture.capture('adb', 'TEST_SERIAL')['assessment']
+                self.assertEqual(result['boot_phase'], phase)
+                expected = None if phase in ('recovery', 'unknown') or not value else value == 'Y'
+                self.assertIs(result['touch']['unexpected_recovery_coords'], expected)
+                self.assertFalse(result['flash_ready'])
+
+    def test_recovery_probe_never_implies_input_success_or_exposes_private_output(self):
+        def fake(argv):
+            cmd, *args = argv[4:]
+            raw = {
+                'ro.product.device': 'annibale',
+                '/sys/class/input/input*/name': 'goodix_ts\nGoodix Private keyboard\nfts-Private',
+                '/sys/module/goodix_core/parameters/recovery_coords': 'Y',
+                '/proc/modules': 'goodix_core 123 0 - Live 0xff\nxiaomi_touch 456 0 - Loading 0xfe',
+                '/proc/mounts': 'dev /data f2fs rw 0 0',
+                '/sys/bus/i2c/drivers/sipa': '3-006c\n3-006e\nPrivate',
+            }.get(argv[-1], '')
+            return {'status': 'error' if failed and cmd != 'getprop' else 'ok',
+                    'stdout': raw, 'stderr': 'Private transport error'}
+
+        for failed in (False, True):
+            with patch.object(capture, 'execute', fake):
+                report = capture.capture('adb', 'TEST_SERIAL', transport='recovery')
+            self.assertNotIn('Private', json.dumps(report))
+            self.assertEqual(report['loaded_module_names'], [] if failed else ['goodix_core'])
+            self.assertEqual(report['touch_input_names'], [] if failed else ['goodix_ts'])
+            result = report['assessment']
+            self.assertEqual(result['boot_phase'], 'recovery')
+            self.assertFalse(result['flash_ready'])
+            self.assertEqual(result['userdata_check'], 'needs_review' if failed else 'f2fs_observed')
+            self.assertIs(result['driver_bindings']['sipa_pair_bound'], None if failed else True)
+            for field in ('goodix_core_listed', 'goodix_ts_name_seen', 'recovery_coords'):
+                self.assertIs(result['touch'][field], None if failed else True)
+            self.assertFalse(result['touch']['coordinate_events_verified'])
 
     def test_mount_filter_and_mifs_gate(self):
         rows = capture.filtered_mounts('/dev/a /data mifs rw,x 0 0\n'
@@ -127,7 +230,6 @@ class ReadOnlyCapture(unittest.TestCase):
             return {'status': 'ok', 'stdout': value, 'stderr': 'SERIAL_TEST'}
         with patch.object(capture, 'execute', fake):
             report = capture.capture('adb', 'SERIAL_TEST')
-        import json
         encoded = json.dumps(report)
         self.assertNotIn('SERIAL_TEST', encoded)
         self.assertNotIn('Alice', encoded)
@@ -137,14 +239,22 @@ class ReadOnlyCapture(unittest.TestCase):
         self.assertIn('micam_sched_device:s0', report['queries']['mi_cam_sched_node']['stdout'])
         self.assertEqual(report['queries']['camlog_node']['status'], 'error')
         self.assertFalse(report['assessment']['flash_ready'])
-        for module in ('mi_cam', 'cameralog', 'cameramsger'):
+        for module in ('goodix_core', 'xiaomi_touch'):
+            self.assertIn(['adb', '-s', 'SERIAL_TEST', 'shell', 'sha256sum',
+                           '/lib/modules/' + module + '.ko'], calls)
+        for module in ('mi_cam', 'cameralog', 'cameramsger', 'goodix_core', 'xiaomi_touch'):
             self.assertIn(['adb', '-s', 'SERIAL_TEST', 'shell', 'sha256sum',
                            '/vendor/lib/modules/' + module + '.ko'], calls)
         self.assertTrue(all(c[3] == 'shell' and c[4] in
                             {'getprop', 'uname', 'getenforce', 'cat', 'sha256sum', 'ls'} for c in calls))
         self.assertEqual({tuple(c[4:]) for c in calls if c[4] == 'ls'},
                          {('ls', '-ldnZ', path) for path in
-                          ('/dev/mi_cam_sched', '/dev/camlog', '/dev/cam_msger', '/dev/cam_intentaware_fsys')})
+                          ('/dev/mi_cam_sched', '/dev/camlog', '/dev/cam_msger', '/dev/cam_intentaware_fsys')} |
+                         {('ls', '-1', '/sys/bus/i2c/drivers/' + name) for name in
+                          ('tfa98xx', 'sipa', 'sc8581_charger_pump')})
+        self.assertEqual([c[-1] for c in calls if c[4] == 'cat' and '/parameters/' in c[-1]],
+                         ['/sys/module/module/parameters/sig_enforce',
+                          '/sys/module/goodix_core/parameters/recovery_coords'])
 
 
 if __name__ == '__main__':

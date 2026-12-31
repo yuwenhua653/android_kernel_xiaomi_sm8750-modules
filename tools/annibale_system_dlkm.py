@@ -84,10 +84,21 @@ def check_connectivity(policy, modules, owners, builtins):
     require({n for n, p in owners.items() if p == 'system_dlkm'} == expected
             and all(owners.get(n) == 'vendor_boot' for n in EARLY)
             and not (expected | EARLY).intersection(builtins), 'wrong partition or duplicate builtin')
+    # O= is chosen by the builder. Anchor the reviewed paths to the same
+    # verified in-tree providers rather than a literal directory name.
+    rfkill = Path(modules.get('rfkill', {}).get('path', ''))
+    require(rfkill.is_absolute() and '..' not in rfkill.parts and
+            rfkill.parts[-3:] == ('net', 'rfkill', 'rfkill.ko'), 'missing in-tree rfkill anchor')
+    kernel = rfkill.parents[2]
+    for provider, relative in (('libarc4', 'lib/crypto/libarc4.ko'),
+                               ('zram', 'drivers/block/zram/zram.ko'),
+                               ('zsmalloc', 'mm/zsmalloc.ko')):
+        require(Path(modules.get(provider, {}).get('path', '')) == kernel / relative,
+                'mixed system provider roots: ' + provider)
     for name, (source, deps) in NETWORK.items():
         record = modules.get(name, {})
         require(policy['roots'].count(name) == 1 and
-                Path(record.get('path', '')).as_posix().endswith('/kernel/' + source + '.ko'),
+                Path(record.get('path', '')) == kernel / (source + '.ko'),
                 'wrong source or selection: ' + name)
         require(sorted(record.get('depends', ())) == deps.split() and record.get('softdep') == []
                 and set(record.get('firmware', ())) == (FIRMWARE if name == 'r8152' else set()),

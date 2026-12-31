@@ -71,6 +71,11 @@ static bool recovery_coords;
 module_param(recovery_coords, bool, 0444);
 MODULE_PARM_DESC(recovery_coords, "Use resident firmware and direct touch coordinates in recovery");
 
+bool goodix_recovery_coords_enabled(void)
+{
+	return recovery_coords;
+}
+
 /**
  * __do_register_ext_module - register external module
  * to register into touch core modules structure
@@ -1317,6 +1322,9 @@ static int goodix_parse_dt_resolution(struct device_node *node,
 		ts_err("Failed get super-resolution-factor property");
 		return ret;
 	}
+	if (!board_data->panel_max_x || !board_data->panel_max_y ||
+	    !board_data->super_resolution_factor)
+		return -EINVAL;
 
 	ret = of_property_read_u32(node, "goodix,panel-max-w",
 				&board_data->panel_max_w);
@@ -1353,6 +1361,8 @@ static int goodix_parse_dt(struct device_node *node,
 	}
 
 	r = of_get_named_gpio(node, "goodix,avdd-gpio", 0);
+	if (r == -EPROBE_DEFER)
+		return r;
 	if (r < 0) {
 		ts_info("can't find avdd-gpio, use other power supply");
 		board_data->avdd_gpio = 0;
@@ -1362,6 +1372,8 @@ static int goodix_parse_dt(struct device_node *node,
 	}
 
 	r = of_get_named_gpio(node, "goodix,iovdd-gpio", 0);
+	if (r == -EPROBE_DEFER)
+		return r;
 	if (r < 0) {
 		ts_info("can't find iovdd-gpio, use other power supply");
 		board_data->iovdd_gpio = 0;
@@ -1373,7 +1385,7 @@ static int goodix_parse_dt(struct device_node *node,
 	r = of_get_named_gpio(node, "goodix,reset-gpio", 0);
 	if (r < 0) {
 		ts_err("invalid reset-gpio in dt: %d", r);
-		return -EINVAL;
+		return r;
 	}
 	ts_info("get reset-gpio[%d] from dt", r);
 	board_data->reset_gpio = r;
@@ -1381,7 +1393,7 @@ static int goodix_parse_dt(struct device_node *node,
 	r = of_get_named_gpio(node, "goodix,irq-gpio", 0);
 	if (r < 0) {
 		ts_err("invalid irq-gpio in dt: %d", r);
-		return -EINVAL;
+		return r;
 	}
 	ts_info("get irq-gpio[%d] from dt", r);
 	board_data->irq_gpio = r;
@@ -1529,8 +1541,8 @@ void goodix_ts_report_finger(struct input_dev *dev,
 		struct goodix_touch_data *touch_data)
 {
 	unsigned int touch_num = touch_data->touch_num;
+	bool had_fingers;
 	int i;
-	static int pre_finger_num;
 
 #ifdef TOUCH_THP_SUPPORT
 	if (goodix_core_data->enable_touch_raw)
@@ -1538,8 +1550,7 @@ void goodix_ts_report_finger(struct input_dev *dev,
 #endif
 
 	mutex_lock(&dev->mutex);
-	if (recovery_coords)
-		pre_finger_num = !!goodix_core_data->touch_id;
+	had_fingers = !!goodix_core_data->touch_id;
 
 #ifdef TOUCH_FOD_SUPPORT
 	if (recovery_coords)
@@ -1575,18 +1586,16 @@ finger_pos:
 
 	for (i = 0; i < GOODIX_MAX_TOUCH; i++) {
 		if (touch_data->coords[i].status == TS_TOUCH) {
-			touch_data->coords[i].x *= goodix_core_data->board_data.super_resolution_factor;
-			touch_data->coords[i].y *= goodix_core_data->board_data.super_resolution_factor;
-			ts_debug("report: id %d, x %d, y %d, w %d, factor %d", i,
-				touch_data->coords[i].x, touch_data->coords[i].y,
-				touch_data->coords[i].w,
-				goodix_core_data->board_data.super_resolution_factor);
+			unsigned int scale = goodix_core_data->board_data.super_resolution_factor;
+			unsigned int x = touch_data->coords[i].x * scale;
+			unsigned int y = touch_data->coords[i].y * scale;
+
+			ts_debug("report: id %d, x %u, y %u, w %d, factor %u", i,
+				x, y, touch_data->coords[i].w, scale);
 			input_mt_slot(dev, i);
 			input_mt_report_slot_state(dev, MT_TOOL_FINGER, true);
-			input_report_abs(dev, ABS_MT_POSITION_X,
-					touch_data->coords[i].x);
-			input_report_abs(dev, ABS_MT_POSITION_Y,
-					touch_data->coords[i].y);
+			input_report_abs(dev, ABS_MT_POSITION_X, x);
+			input_report_abs(dev, ABS_MT_POSITION_Y, y);
 #ifdef TOUCH_FOD_SUPPORT
 			if (recovery_coords || (goodix_core_data->eventsdata & 0x08) != 0x08 ||
 			    !driver_get_touch_mode(TOUCH_ID, Touch_Fod_Enable))
@@ -1605,10 +1614,10 @@ finger_pos:
 		}
 	}
 
-	if (touch_num && !pre_finger_num) {	/*first touch down */
+	if (touch_num && !had_fingers) {	/*first touch down */
 		input_report_key(dev, BTN_TOUCH, 1);
 		input_report_key(dev, BTN_TOOL_FINGER, 1);
-	} else if (!touch_num && pre_finger_num) {	/*last touch up */
+	} else if (!touch_num && had_fingers) {	/*last touch up */
 		goodix_core_data->fod_down_before_suspend = false;
 		input_report_key(dev, BTN_TOUCH, 0);
 		input_report_key(dev, BTN_TOOL_FINGER, 0);
@@ -1622,8 +1631,6 @@ finger_pos:
 			goodix_core_data->fod_finger = false;
 		}
 	}
-	pre_finger_num = touch_num;
-
 	input_sync(dev);
 	mutex_unlock(&dev->mutex);
 }
@@ -1837,22 +1844,21 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-/**
- * goodix_ts_init_irq - Requset interrput line from system
- * @core_data: pointer to touch core data
- * return: 0 ok, <0 failed
- */
+/* Resolve the GPIO before power, firmware work or any registrations. */
+static int goodix_ts_map_irq(struct goodix_ts_core *core_data)
+{
+	int irq = gpio_to_irq(core_data->board_data.irq_gpio);
+
+	if (irq < 0)
+		return irq;
+	core_data->irq = irq;
+	return 0;
+}
+
 static int goodix_ts_irq_setup(struct goodix_ts_core *core_data)
 {
 	const struct goodix_ts_board_data *ts_bdata = board_data(core_data);
 	int ret;
-
-	/* if ts_bdata-> irq is invalid */
-	core_data->irq = gpio_to_irq(ts_bdata->irq_gpio);
-	if (core_data->irq < 0) {
-		ts_err("failed get irq num %d", core_data->irq);
-		return -EINVAL;
-	}
 
 	ts_info("IRQ:%u,flags:%d", core_data->irq, (int)ts_bdata->irq_flags);
 	ret = devm_request_threaded_irq(&core_data->pdev->dev,
@@ -1925,6 +1931,23 @@ static int goodix_ts_power_init(struct goodix_ts_core *core_data)
 
 	return ret;
 }
+/* The regulators belong to the SPI device, which survives a failed
+ * platform probe. Drop inactive handles before acquiring them again.
+ */
+static void goodix_ts_put_failed_supplies(struct goodix_ts_core *cd)
+{
+	if (cd->power_on)
+		return;
+	if (cd->iovdd) {
+		devm_regulator_put(cd->iovdd);
+		cd->iovdd = NULL;
+	}
+	if (cd->avdd) {
+		devm_regulator_put(cd->avdd);
+		cd->avdd = NULL;
+	}
+}
+
 /**
  * goodix_ts_pinctrl_init - Get pinctrl handler and pinctrl_state
  * @core_data: pointer to touch core data
@@ -1937,9 +1960,9 @@ static int goodix_ts_pinctrl_init(struct goodix_ts_core *core_data)
 	/* get pinctrl handler from of node */
 	core_data->pinctrl = devm_pinctrl_get(core_data->bus->dev);
 	if (IS_ERR_OR_NULL(core_data->pinctrl)) {
-		ts_info("Failed to get pinctrl handler[need confirm]");
+		r = core_data->pinctrl ? PTR_ERR(core_data->pinctrl) : -EINVAL;
 		core_data->pinctrl = NULL;
-		return -EINVAL;
+		return r;
 	}
 	/* active state */
 	core_data->pin_sta_active = pinctrl_lookup_state(core_data->pinctrl,
@@ -2413,10 +2436,9 @@ static void goodix_ts_release_connects(struct goodix_ts_core *core_data)
 		input_mt_report_slot_state(input_dev,
 				MT_TOOL_FINGER, false);
 	}
-	if (recovery_coords) {
-		core_data->touch_id = 0;
-		input_report_key(input_dev, BTN_TOOL_FINGER, 0);
-	}
+	/* Match a real last-up, including the next contact after resume. */
+	core_data->touch_id = 0;
+	input_report_key(input_dev, BTN_TOOL_FINGER, 0);
 	input_report_key(input_dev, BTN_TOUCH, 0);
 	input_mt_sync_frame(input_dev);
 	input_sync(input_dev);
@@ -4581,11 +4603,13 @@ static int goodix_ts_probe(struct platform_device *pdev)
 		ret = goodix_parse_dt(bus_interface->dev->of_node,
 				&core_data->board_data);
 		if (ret) {
+			/* TLMM may still be probing during first-stage module loading. */
+			if (ret == -EPROBE_DEFER)
+				goto err_out;
 #if IS_ENABLED(CONFIG_MIEV)
 			xiaomi_touch_mievent_report_int(TOUCH_EVENT_PARAM_ERR, 0, "TpParamParseFail", "goodix", ERROR_DTS_PARSE);
 #endif
 			ts_err("failed parse device info form dts, %d", ret);
-			ret = -EINVAL;
 			goto err_out;
 		}
 	} else {
@@ -4617,6 +4641,10 @@ static int goodix_ts_probe(struct platform_device *pdev)
 		goto err_out;
 	}
 
+	ret = goodix_ts_map_irq(core_data);
+	if (ret)
+		goto err_out;
+
 	ret = goodix_ts_power_init(core_data);
 	if (ret) {
 #if IS_ENABLED(CONFIG_MIEV)
@@ -4629,9 +4657,13 @@ static int goodix_ts_probe(struct platform_device *pdev)
 
 	/*set pinctrl */
 	ret = goodix_ts_pinctrl_init(core_data);
+	if (ret == -EPROBE_DEFER)
+		goto err_out;
 	if (!ret && core_data->pinctrl) {
 		ret = pinctrl_select_state(core_data->pinctrl,
 					core_data->pin_sta_active);
+		if (ret == -EPROBE_DEFER)
+			goto err_out;
 		if (ret < 0)
 			ts_err("Failed to select active pinstate, r:%d", ret);
 	}
@@ -4667,45 +4699,45 @@ static int goodix_ts_probe(struct platform_device *pdev)
 
 	ts_err("end dev_confirm");
 
-	/* generic notifier callback */
-	core_data->ts_notifier.notifier_call = goodix_generic_noti_callback;
-	goodix_ts_register_notifier(&core_data->ts_notifier);
-
-	device_init_wakeup(core_data->bus->dev, 1);
-
-	/* debug node init */
-	goodix_tools_init();
 	core_data->tp_pm_suspend = false;
 
 	init_completion(&core_data->pm_resume_completion);
-	device_init_wakeup(&pdev->dev, 1);
 	core_data->init_stage = CORE_INIT_STAGE1;
 	core_data->report_rate = 240;
 	goodix_modules.core_data = core_data;
 	core_module_prob_sate = CORE_MODULE_PROB_SUCCESS;
 
-	ts_info("goodix_ts_core probe success");
-
-	/* Try start a thread to get config-bin info */
 	ret = goodix_start_later_init(core_data);
 	if (ret) {
-		ts_err("[DIS-TF-TOUCH] Failed start cfg_bin_proc, %d", ret);
+		ts_err("Goodix initialization failed: %d", ret);
+		goodix_modules.core_data = NULL;
+		goodix_ts_power_off(core_data);
 		goto err_out;
 	}
 
+	/* The generic notifier ignores events before stage 2. Publish these
+	 * interfaces only once input and IRQ setup can no longer defer.
+	 */
+	core_data->ts_notifier.notifier_call = goodix_generic_noti_callback;
+	goodix_ts_register_notifier(&core_data->ts_notifier);
+	device_init_wakeup(core_data->bus->dev, 1);
+	device_init_wakeup(&pdev->dev, 1);
+	goodix_tools_init();
+	ts_info("goodix_ts_core probe success");
 	return 0;
 
 err_out:
 	core_data->init_stage = CORE_INIT_FAIL;
-	core_module_prob_sate = CORE_MODULE_PROB_FAILED;
+	core_module_prob_sate = ret == -EPROBE_DEFER ?
+		CORE_MODULE_UNPROBED : CORE_MODULE_PROB_FAILED;
 	if (core_data->pinctrl) {
 			pinctrl_select_state(core_data->pinctrl,
 					core_data->pin_sta_suspend);
 			devm_pinctrl_put(core_data->pinctrl);
 		}
 	core_data->pinctrl = NULL;
-	if (recovery_coords)
-		goodix_core_data = NULL;
+	goodix_ts_put_failed_supplies(core_data);
+	goodix_core_data = NULL;
 	ts_err("goodix_ts_core failed, ret:%d", ret);
 	return ret;
 }
