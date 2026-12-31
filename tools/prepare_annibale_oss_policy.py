@@ -35,6 +35,10 @@ EARLY = (
     'bootinfo', 'boottime', 'hwid', 'kshrink_slabd', 'lz4asm', 'mi_rmap_efficiency',
     'mi_ubt', 'miev', 'ntsync', 'printk_enhance', 'sched_penalty', 'zram', 'zsmalloc',
 ) + tuple(EARLY_BOARD) + EARLY_SERVICES
+# The loader can process both post requests before advancing modules.load.
+# Bring up their external suppliers before the requester. WALT itself must
+# follow sched_penalty and precede msm_performance through its ELF imports.
+SCHED_SUPPLIERS = ('socinfo', 'qcom_pmu_lib')
 # Same-name full MCA outputs present in the reference vendor normal load list.
 # Hardware-specific alternatives with different names need a separate review.
 MCA = (
@@ -226,6 +230,18 @@ def extend(policy, *, os4_services=False, os4_connectivity=False):
             or any(o['name'].replace('-', '_') in additions for o in policy['ownership'])):
         raise ValueError('OSS module already selected or owned')
     result = copy.deepcopy(policy)
+    # Both reference ramdisks contain this module, although only the late
+    # load lists name it explicitly. Keep one provider for both phases.
+    perf = [o for o in result['ownership'] if o['name'].replace('-', '_') == 'msm_performance']
+    if (len(perf) != 1 or perf[0]['partition'] != 'vendor_dlkm' or perf[0]['source'] != 'source-build'
+            or any(n.replace('-', '_') in ('sched_penalty', 'msm_performance')
+                   for n in (*result['roots'], *result['board_requires']))):
+        raise ValueError('unexpected base scheduler policy')
+    perf[0].update(partition='vendor_boot',
+                   reason='Make the sched_penalty post dependency available in the first-stage ramdisk.')
+    result['board_requires']['sched_penalty'] = {
+        'modules': list(SCHED_SUPPLIERS),
+        'reason': 'Load SoC information and PMU support before the WALT and MSM performance post requests.'}
     for name, providers in CLOCK_PROVIDERS.items():
         matches = [o for o in result['ownership'] if o['name'].replace('-', '_') == name]
         partition = 'vendor_dlkm' if name in MEDIA_CLOCKS else 'vendor_boot'
@@ -321,6 +337,42 @@ def check_monitor_plan(modules, owners, builtins):
             raise ValueError('unexpected monitor source: ' + name)
 
 
+def check_scheduler_plan(modules, owners, board, builtins):
+    from plan_annibale_modules import softdeps
+
+    # name: source output, hard dependencies, soft pre, soft post
+    expected = {
+        'sched_penalty': ('kernel/sched/walt/sched-penalty.ko', [], [], ['msm_performance', 'sched_walt']),
+        'sched_walt': ('kernel/sched/walt/sched-walt.ko', ['socinfo'], ['socinfo'], []),
+        'msm_performance': ('drivers/soc/qcom/msm_performance.ko', ['qcom_pmu_lib', 'sched_walt'], [], []),
+    }
+    for name in (*expected, *SCHED_SUPPLIERS):
+        if owners.get(name) != 'vendor_boot' or name in builtins:
+            raise ValueError('misplaced first-stage scheduler module: ' + name)
+    if sorted(board.get('sched_penalty', ())) != sorted(SCHED_SUPPLIERS):
+        raise ValueError('unexpected sched_penalty board suppliers')
+    for name, (path, hard, pre, post) in expected.items():
+        entry = modules.get(name, {})
+        if not Path(entry.get('path', '')).as_posix().endswith('/' + path):
+            raise ValueError('unexpected scheduler source: ' + name)
+        soft = softdeps(entry.get('softdep', ()))
+        if (sorted(entry.get('depends', ())) != hard
+                or sorted(soft['pre']) != pre or sorted(soft['post']) != post):
+            raise ValueError('unexpected scheduler dependencies: ' + name)
+
+
+def check_early_softdeps(modules, owners):
+    from plan_annibale_modules import softdeps
+
+    # A late post target passes ordinary topological ordering but cannot be
+    # loaded from the ramdisk. Pre dependencies already have stage checks.
+    for name, partition in owners.items():
+        if partition == 'vendor_boot':
+            for target in softdeps(modules.get(name, {}).get('softdep', ()))['post']:
+                if owners.get(target) != 'vendor_boot':
+                    raise ValueError(f'{name}: first-stage post dependency unavailable: {target}')
+
+
 def check_oss_plan(policy, modules, owners, board, builtins=()):
     if 'oss_profile' not in policy:
         if 'os4_services' in policy or 'system_connectivity' in policy:
@@ -360,6 +412,8 @@ def check_oss_plan(policy, modules, owners, board, builtins=()):
     if 'qcom_q6v5_pas' not in board.get('glink_pkt', ()):
         raise ValueError('glink_pkt: missing OSS board supplier qcom_q6v5_pas')
     check_monitor_plan(modules, owners, builtins)
+    check_scheduler_plan(modules, owners, board, builtins)
+    check_early_softdeps(modules, owners)
     check_service_placement(policy, owners, builtins)
     from annibale_system_dlkm import check_connectivity
     check_connectivity(policy, modules, owners, builtins)

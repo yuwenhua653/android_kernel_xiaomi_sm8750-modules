@@ -19,6 +19,7 @@ typedef uint64_t u64;
 #define MODULE_LICENSE(...)
 #define MODULE_DESCRIPTION(...)
 #define MODULE_PARM_DESC(...)
+#define __MODULE_PARM_TYPE(...)
 #define EXPORT_SYMBOL_GPL(...)
 #define module_param(...)
 #define module_param_cb(name, ops, arg, perm) \
@@ -27,6 +28,8 @@ typedef uint64_t u64;
 #define module_exit(...)
 #define READ_ONCE(v) (v)
 #define WRITE_ONCE(v, x) ((v) = (x))
+#define smp_load_acquire(p) (*(p))
+#define smp_store_release(p, v) (*(p) = (v))
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof(*(a)))
 #define BIT(n) (1UL << (n))
 #define max(a,b) ({ __auto_type ma = (a); __auto_type mb = (b); ma > mb ? ma : mb; })
@@ -173,6 +176,17 @@ static int kstrtouint(const char *src, unsigned int base, unsigned int *out)
 	char suffix;
 	return sscanf(src, "%u %c", out, &suffix) == 1 ? 0 : -EINVAL;
 }
+static int param_set_uint(const char *src, const struct kernel_param *kp)
+{
+	return kstrtouint(src, 0, kp->arg);
+}
+static int param_get_uint(char *out, const struct kernel_param *kp)
+{
+	return sprintf(out, "%u\n", *(unsigned int *)kp->arg);
+}
+static const struct kernel_param_ops param_ops_uint = {
+	.set = param_set_uint, .get = param_get_uint,
+};
 
 struct file { void *private_data; };
 struct file_operations {
@@ -361,7 +375,10 @@ static unsigned long try_to_free_mem_cgroup_pages(struct mem_cgroup *target,
 }
 
 #include "perf_actuator.c"
+/* Distinct static variables in the provider and mi_game modules. */
+#define game_group hint_group
 #include "plat_common.c"
+#undef game_group
 #include "rtg.c"
 #include "vip_sched.c"
 #include "xr_qi.c"
@@ -566,6 +583,8 @@ static void check_qos(void)
 static void check_boost(void)
 {
 	struct cpufreq_policy policy = { &active };
+	struct kernel_param fps = { .arg = &flt_target_fps };
+	struct kernel_param boost = { .arg = &frame_boost_enable };
 	unsigned long freq = 0;
 	bool update = false;
 
@@ -579,8 +598,8 @@ static void check_boost(void)
 	assert(!os4_freq_floor(1024, 1024, 1024, 0, 768));
 	assert(!os4_freq_floor(1, 1024, ULONG_MAX, 0, 768));
 	assert(!os4_freq_floor(1, 0, 1024, 0, 768));
-	flt_target_fps = 100;
-	frame_boost_enable = 1;
+	assert(!game_control_ops.set("100", &fps));
+	assert(!game_control_ops.set("1", &boost));
 	account(NULL, current, 6000000, 0);
 	clock_ns += 10000000;
 	account(NULL, current, 3000000, 0);
@@ -595,6 +614,11 @@ static void check_boost(void)
 	clock_ns += 40000000;
 	account(NULL, current, 11, 0);
 	assert(window.runtime == 11 && windows == 1);
+	clock_ns += 20000000;
+	account(NULL, current, UINT64_MAX, 0);
+	assert(os4_game_floor(13) == 1024);
+	assert(!game_control_ops.set("0", &boost));
+	assert(!os4_game_floor(13) && !flt_render_load && !window.period && windows == 2);
 }
 
 static void check_io(void)

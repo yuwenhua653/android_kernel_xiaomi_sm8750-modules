@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from annibale_services import EARLY_SERVICES, LATE_SERVICES, SERVICE_DEPS
 from prepare_annibale_oss_policy import BOARD_IMPORTS, BOARD_LATE, CLOCK_PROVIDERS, MEDIA_CLOCKS, MONITORS, SUPPLIERS
 from prepare_annibale_oss_policy import EARLY, MCA, PROFILE, PUMP_PATH, check_board_alias, check_oss_plan, extend
+from prepare_annibale_oss_policy import check_scheduler_plan
 from prepare_annibale_sla_policy import extend as extend_sla
 
 
@@ -50,6 +51,82 @@ class OssPolicyTests(unittest.TestCase):
             base['reference']['stock_load_sha256']['vendor_dlkm'] = 'unreviewed'
             with self.assertRaisesRegex(ValueError, 'unexpected HyperOS reference'):
                 extend(base)
+
+    def scheduler_modules(self):
+        return {
+            'sched_penalty': {'path': '/out/kernel/sched/walt/sched-penalty.ko', 'depends': [],
+                              'softdep': ['post: sched-walt', 'post: msm_performance']},
+            'sched_walt': {'path': '/out/kernel/sched/walt/sched-walt.ko', 'depends': ['socinfo'],
+                           'softdep': ['pre: socinfo']},
+            'msm_performance': {'path': '/out/drivers/soc/qcom/msm_performance.ko',
+                                'depends': ['sched_walt', 'qcom_pmu_lib'], 'softdep': []},
+        }
+
+    def test_scheduler_post_is_early_without_duplicate_owner_or_root(self):
+        from annibale_vendor_coverage import REFERENCE, verify_inventory
+        inventory = verify_inventory(json.loads((ROOT / 'configs' / REFERENCE).read_bytes()))
+        for family in ('tfa', 'sia'):
+            base = self.base(family)
+            for rom, parts in inventory.items():
+                self.assertIn('sched_penalty', parts['vendor_boot'])
+                self.assertIn('msm_performance', parts['vendor_dlkm'])
+                self.assertNotIn('msm_performance', parts['vendor_boot'])
+                policy = extend(base, os4_services=rom == 'hyperos4', os4_connectivity=rom == 'hyperos4')
+                self.assertNotIn('msm_performance', policy['roots'])
+                self.assertEqual(policy['roots'].count('sched_penalty'), 1)
+                for name in ('sched_penalty', 'sched_walt', 'msm_performance', 'socinfo', 'qcom_pmu_lib'):
+                    rows = [(r['partition'], r['source']) for r in policy['ownership'] if r['name'] == name]
+                    self.assertEqual(rows, [('vendor_boot', 'source-build')])
+                self.assertCountEqual(policy['board_requires']['sched_penalty']['modules'],
+                                      ['socinfo', 'qcom_pmu_lib'])
+            self.assertEqual(base, self.base(family))
+
+    def test_reject_unreviewed_scheduler_base(self):
+        for failure in ('missing', 'duplicate', 'stock', 'moved', 'root', 'perf_rule', 'penalty_rule'):
+            with self.subTest(failure=failure):
+                base = self.base('tfa')
+                row = next(r for r in base['ownership'] if r['name'] == 'msm_performance')
+                if failure == 'missing':
+                    base['ownership'].remove(row)
+                elif failure == 'duplicate':
+                    base['ownership'].append(dict(row, name='msm-performance'))
+                elif failure == 'stock':
+                    row['source'] = 'stock'
+                elif failure == 'moved':
+                    row['partition'] = 'system_dlkm'
+                elif failure == 'root':
+                    base['roots'].append('msm-performance')
+                else:
+                    name = 'sched_penalty' if failure == 'penalty_rule' else 'msm_performance'
+                    base['board_requires'][name] = {'modules': ['other']}
+                with self.assertRaisesRegex(ValueError, 'base scheduler policy'):
+                    extend(base)
+
+    def test_reject_scheduler_source_dependencies_and_supplier_drift(self):
+        modules = self.scheduler_modules()
+        owners = dict.fromkeys((*modules, 'socinfo', 'qcom_pmu_lib'), 'vendor_boot')
+        board = {'sched_penalty': ['socinfo', 'qcom_pmu_lib']}
+        check_scheduler_plan(modules, owners, board, ())
+        for name in owners:
+            with self.assertRaisesRegex(ValueError, 'scheduler module'):
+                check_scheduler_plan(modules, {**owners, name: 'vendor_dlkm'}, board, ())
+            with self.assertRaisesRegex(ValueError, 'scheduler module'):
+                check_scheduler_plan(modules, owners, board, {name})
+        for providers in (['socinfo'], ['qcom_pmu_lib'], [*board['sched_penalty'], 'sched_walt']):
+            with self.assertRaisesRegex(ValueError, 'sched_penalty board suppliers'):
+                check_scheduler_plan(modules, owners, {'sched_penalty': providers}, ())
+        for name, entry in modules.items():
+            with self.assertRaisesRegex(ValueError, 'scheduler source'):
+                check_scheduler_plan({**modules, name: dict(entry, path='/other/' + name + '.ko')}, owners, board, ())
+            for provider in entry['depends']:
+                partial = dict(entry, depends=[p for p in entry['depends'] if p != provider])
+                with self.assertRaisesRegex(ValueError, 'scheduler dependencies'):
+                    check_scheduler_plan({**modules, name: partial}, owners, board, ())
+            for soft in ([], ['pre: sched-walt post: msm_performance'], entry['softdep'] * 2,
+                         ['post: sched-walt'], ['post: msm_performance']):
+                if soft != entry['softdep']:
+                    with self.assertRaisesRegex(ValueError, 'scheduler dependencies'):
+                        check_scheduler_plan({**modules, name: dict(entry, softdep=soft)}, owners, board, ())
 
     def test_media_clocks_move_existing_owners_in_both_references(self):
         from annibale_vendor_coverage import REFERENCE, verify_inventory
@@ -137,11 +214,17 @@ class OssPolicyTests(unittest.TestCase):
         dependencies.update(SERVICE_DEPS)
         dependencies.update(BOARD_IMPORTS)
         modules.update({name: {'depends': providers} for name, providers in dependencies.items()})
+        modules.update(self.scheduler_modules())
         for name in MONITORS:
             subdir = 'dcvs/' if name in ('memlat', 'bwmon') else ''
             modules[name]['path'] = '/out/drivers/soc/qcom/' + subdir + name + '.ko'
             modules[name]['softdep'] = ['pre: qcom_scmi_client'] if name == 'memlat' else []
         check_oss_plan(policy, modules, owners, board)
+        with self.assertRaisesRegex(ValueError, 'scheduler module: msm_performance'):
+            check_oss_plan(policy, modules, dict(owners, msm_performance='vendor_dlkm'), board)
+        for target in ('mi-cam', 'libarc4', 'unknown'):
+            with self.assertRaisesRegex(ValueError, 'bootinfo: first-stage post dependency unavailable'):
+                check_oss_plan(policy, dict(modules, bootinfo={'softdep': ['post: ' + target]}), owners, board)
         for name, providers in CLOCK_PROVIDERS.items():
             for misplaced in (name, 'clk_qcom', *providers):
                 with self.assertRaisesRegex(ValueError, 'misplaced first-stage media clock'):
