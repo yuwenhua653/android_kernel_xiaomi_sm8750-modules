@@ -120,6 +120,7 @@ def main():
     require(family in ('tfa', 'sia'), 'unknown amplifier profile')
     fragment = json.loads((args.fragment / 'validation.json').read_text())
     require(fragment['status'] == 'fragment_passed' and fragment['family'] == family and
+            fragment.get('recovery') == staged.get('recovery') and
             fragment['stage_validation_sha256'] == file_sha(stage / 'validation.json'), 'fragment/stage mismatch')
     for filename, key in [('vendor_dlkm_fragment.cpio', 'cpio_sha256'), ('vendor_dlkm_fragment.lz4', 'lz4_sha256'),
                           ('bootconfig-native-candidate.txt', 'bootconfig_sha256')]:
@@ -246,6 +247,8 @@ def main():
                              'Final AVB/vbmeta, dynamic partition group sizes, recovery and bootloader behavior',
                              'Actual storage mounts, encrypted data unlock and first OSS boot',
                              'GKI policy and runtime signatures/CFI; experimental empty unprotected list']}
+    if 'recovery' in staged:
+        result['recovery'] = staged['recovery']
     (out / 'validation.json').write_text(json.dumps(result, indent=2) + '\n')
     (out / 'README.txt').write_text('OFFLINE PARTIAL NATIVE IMAGES; NOT FLASHABLE.\n'
                                   'No init_boot, recovery, vbmeta, signing or resizing/flash instructions are supplied.\n'

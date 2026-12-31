@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Pack a verified native normal-boot module fragment, never a flashable image.
+"""Pack a verified native module fragment, optionally with a recovery list.
 
 Keep platform fstab, init_boot, recovery and DLKM filesystem ownership separate.
 The original vendor_boot is read only for layout/bootconfig comparison; none of
@@ -14,6 +14,7 @@ import stat
 import subprocess
 
 from annibale_ramdisk import read_newc, require, serial_bootconfig, vendor_v4
+from annibale_recovery import validate
 
 STOCK_VENDOR_BOOT_SHA = '38d4b91165578133a2c1626f343599356959d771e2ae061c47627dcdbafd962a'
 
@@ -55,14 +56,19 @@ def main():
     expected = {name.removeprefix('vendor_boot/') for name in manifest if name.startswith('vendor_boot/')}
     require(files.keys() == expected, 'staged ramdisk file missing')
     index_names = {'modules.dep', 'modules.alias', 'modules.softdep', 'modules.load'}
+    recovery = validate(stage, validation)
+    if recovery:
+        index_names.add('modules.load.recovery')
+    require({'lib/modules/' + name for name in index_names} <= files.keys(), 'missing module index')
     require(all(name.startswith('lib/modules/') and
                 (Path(name).suffix == '.ko' or Path(name).name in index_names) for name in files),
             'unexpected ramdisk owner (platform/recovery/stock contents are not accepted)')
     listed = files['lib/modules/modules.load'].decode().splitlines()
     early = {item['destination'].removeprefix('vendor_boot/'): item
              for item in validation['modules'] if item['destination'].startswith('vendor_boot/')}
-    require(len(listed) == len(set(listed)) == len(early) and
-            {'lib/modules/' + name for name in listed} == early.keys(), 'early module list mismatch')
+    require(['lib/modules/' + name for name in listed] == list(early), 'early module list mismatch')
+    require({'lib/modules/' + n for n in (recovery or listed)} == {n for n in files if n.endswith('.ko')},
+            'ramdisk module set differs from the requested plan')
     for name, item in early.items():
         require(sha(files[name]) == item['installed_sha256'], 'module differs from strip/ELF validation')
     stock = args.stock_vendor_boot.read_bytes()
@@ -115,9 +121,11 @@ def main():
                              'Final vendor_boot table/fragments, DTBO choice, AVB and recovery',
                              'Actual init first-stage insertion/probe and SELinux',
                              'Complete native module plan, DLKM filesystem images, firmware and HALs']}
+    if recovery:
+        report['recovery'] = validation['recovery']
     (out / 'validation.json').write_text(json.dumps(report, indent=2) + '\n')
-    (out / 'README.txt').write_text('PARTIAL NORMAL-BOOT NATIVE MODULE FRAGMENT; NOT FLASHABLE.\n'
-                                  'Contains /lib/modules only, no fstab/init or stock/recovery modules.\n'
+    (out / 'README.txt').write_text('PARTIAL NATIVE MODULE FRAGMENT; NOT FLASHABLE.\n'
+                                  'Contains /lib/modules only, no fstab/init, stock modules or recovery image.\n'
                                   'Integrate as a DLKM (type 3) vendor ramdisk fragment with the selected native platform ramdisk.\n'
                                   'Replace conflicting parallel bootconfig owners; do not append false after true.\n'
                                   'The generated bootconfig is an offline baseline-derived candidate, not a live HyperOS change.\n')

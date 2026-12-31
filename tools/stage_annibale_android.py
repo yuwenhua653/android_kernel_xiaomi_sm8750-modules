@@ -104,15 +104,18 @@ def validate_dep(text, entries, verification, preloaded=()):
 
 
 def write_make_example(output, plan):
+    from annibale_recovery_handoff import RAMDISK, recovery_modules
     # The standalone stage and the ROM handoff use the same stage-relative paths.
     # The latter nests the staged partitions under modules/ and keeps only entries.
     stage_root = output / 'modules' if (output / 'modules').is_dir() else output
+    recovery = recovery_modules(stage_root, plan['entries'])
+    scope = 'partial normal and recovery module lists' if recovery else 'partial normal-boot source qualification'
     vendor = {module_name(Path(e['destination']).stem) for e in plan['entries']
               if e['partition'] == 'vendor_dlkm'}
     options = service_options({'oss_profile': PROFILE, 'os4_services': 'miscore' in vendor},
                               'vendor_dlkm', vendor)
     lines = [
-        '# REVIEW ONLY: partial normal-boot source qualification, not a full BoardConfig.',
+        f'# REVIEW ONLY: {scope}, not a full BoardConfig.',
         '# Copy/review into the device tree only after completing hardware coverage and init policy.',
         '# Set ANNIBALE_MODULE_STAGE to the generated directory, relative to the Android tree.',
         'ifeq ($(strip $(ANNIBALE_MODULE_STAGE)),)',
@@ -123,6 +126,15 @@ def write_make_example(output, plan):
         """$(shell awk '$$1 == "$(2)" { n = $$2; sub(/[.]ko$$/, "", n); gsub(/-/, "_", n); print n }' """
         """<'$(subst ','"'"',$(strip $(3)))' || echo !unreadable))""",
     ]
+    if recovery:
+        lines += [
+            '# One /lib/modules index covers both boot modes. Reject competing recovery owners.',
+            'ifneq ($(strip $(BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD) '
+            '$(BOARD_VENDOR_KERNEL_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD) '
+            '$(BOARD_RECOVERY_KERNEL_MODULES) $(BOARD_RECOVERY_KERNEL_MODULES_LOAD) '
+            '$(BOARD_RECOVERY_KERNEL_MODULES_ARCHIVE) $(BOARD_RECOVERY_KERNEL_MODULES_BLOCKLIST_FILE) '
+            '$(BOARD_RECOVERY_KERNEL_MODULES_OPTIONS_FILE)),)',
+            '$(error Existing recovery module owner must be reviewed and removed)', 'endif']
     for partition, prefix in (('vendor_boot', 'VENDOR_RAMDISK'),
                               ('system_dlkm', 'SYSTEM'), ('vendor_dlkm', 'VENDOR')):
         variable = f'BOARD_{prefix}_KERNEL_MODULES'
@@ -131,13 +143,25 @@ def write_make_example(output, plan):
         paths = [f'$(ANNIBALE_MODULE_STAGE)/{e["destination"]}' for e in plan['entries']
                  if e['partition'] == partition]
         continuation = ' ' + chr(92) + '\n    '
-        lines += [variable + ' :=' + continuation + continuation.join(paths), f'{variable}_LOAD := $({variable})']
+        if partition == 'vendor_boot' and recovery:
+            # android_build core/Makefile stages all .ko together and writes two
+            # basename lists. Recovery-only copies stay out of the normal list.
+            union = [f'$(ANNIBALE_MODULE_STAGE)/{RAMDISK}/{name}' for name in recovery]
+            lines += [variable + ' :=' + continuation + continuation.join(union),
+                      variable + '_LOAD :=' + continuation + continuation.join(paths),
+                      'BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD := $(BOARD_VENDOR_RAMDISK_KERNEL_MODULES)',
+                      'ifeq ($(and $(BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD),'
+                      '$(BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD)),)',
+                      '$(error Missing normal or recovery module list)', 'endif']
+        else:
+            lines += [variable + ' :=' + continuation + continuation.join(paths), f'{variable}_LOAD := $({variable})']
         relative = f'{partition}/lib/modules/modules.options'
         staged = stage_root / relative
         expected = options if partition == 'vendor_dlkm' else ''
         if staged.is_symlink() or (staged.exists() != bool(expected)) or (
                 expected and (not staged.is_file() or staged.read_bytes() != expected.encode())):
             raise ValueError(f'missing or unexpected staged {relative}')
+        loaded = variable if partition == 'vendor_boot' and recovery else variable + '_LOAD'
         for kind in ('blocklist', 'options'):
             owner = f'{variable}_{kind.upper()}_FILE'
             if kind == 'options' and expected:
@@ -148,7 +172,7 @@ def write_make_example(output, plan):
                           f'$(error {owner} must use the staged modules.options)', 'endif']
                 continue
             lines += [f'ifneq ($(strip $({owner})),)',
-                      f'_annibale_bad := $(call _annibale_conflicts,$({variable}_LOAD),{kind},$({owner}))',
+                      f'_annibale_bad := $(call _annibale_conflicts,$({loaded}),{kind},$({owner}))',
                       'ifneq ($(_annibale_bad),)',
                       f'$(error {owner} conflicts with the staged plan: $(_annibale_bad))',
                       'endif', 'endif']
@@ -157,7 +181,8 @@ def write_make_example(output, plan):
               'BOARD_DO_NOT_STRIP_VENDOR_MODULES := true',
               '# Android build regenerates indexes from these inputs; compare final image contents.',
               '# Review system_dlkm/vendor_dlkm image flags, fstab, AVB and size limits separately.',
-              '# Do not apply this file to HyperOS or recovery.']
+              '# Review the companion recovery init and charger fstab changes before integration.'
+              if recovery else '# Do not apply this file to HyperOS or recovery.']
     (output / 'BoardConfig.modules.mk.example').write_text('\n'.join(lines) + '\n')
     product = [
         '# REVIEW ONLY: replace existing copy owners; reuse existing gki/vendor.modprobe services.',
@@ -192,7 +217,10 @@ class TrialStripCache:
             self.hits += 1
 
 
-def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, trial_cache=None):
+def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, trial_cache=None,
+          recovery=False, recovery_touch=False):
+    if recovery_touch and not recovery:
+        raise ValueError('recovery touch requires the recovery profile')
     inputs = check_build_inputs(kout, external)
     builtin = kout / 'modules.builtin'
     build = json.loads((external / 'build.json').read_text())
@@ -277,8 +305,14 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, 
                                       'installed_size': dest.stat().st_size, 'btf_sections': btf})
             if policy.get('oss_profile') == PROFILE:
                 report['modules'][-1].update(alias_record(entry['name'], info.get('alias', ())))
+        copies = []
+        if recovery:
+            import annibale_recovery
+            annibale_recovery.check_config(config, recovery_touch)
+            copies, report['recovery'] = annibale_recovery.install(temp, plan, recovery_touch)
         for partition in PARTITIONS:
-            own = [e for e in plan['entries'] if e['partition'] == partition]
+            normal = [e for e in plan['entries'] if e['partition'] == partition]
+            own = normal + copies if partition == 'vendor_boot' else normal
             extra = [e for e in plan['entries'] if e['partition'] == 'system_dlkm'] if partition == 'vendor_dlkm' else []
             with tempfile.TemporaryDirectory(prefix='annibale-depmod-', dir=output.parent) as depdir:
                 root = Path(depdir) / 'lib/modules/0.0'
@@ -307,7 +341,7 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, 
                 (target / 'modules.dep').write_text(dep)
                 for name in ('modules.alias', 'modules.softdep'):
                     shutil.copyfile(root / name, target / name)
-                (target / 'modules.load').write_text(''.join(Path(e['source']).name + '\n' for e in own))
+                (target / 'modules.load').write_text(''.join(Path(e['source']).name + '\n' for e in normal))
                 options = service_options(policy, partition, plan['partitions'][partition])
                 if options:
                     (target / 'modules.options').write_text(options)
@@ -315,6 +349,12 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, 
                 checked['installed_module_count'] = len(own)
                 checked['runtime_directory'] = '/' + (MOUNTS[partition] + '/' if MOUNTS[partition] else '') + 'lib/modules'
                 report['partitions'][partition] = checked
+        if recovery:
+            annibale_recovery.validate(temp, report, plan)
+            report['unverified'].append(
+                'Recovery charging excluded: pump identity unknown, thermal and JEITA votes unavailable')
+            if recovery_touch:
+                report['unverified'].append('Goodix firmware, panel probe and coordinate input in recovery')
         scripts = temp / 'native-loader'
         scripts.mkdir()
         for mode, name in (('system', 'system_dlkm_modprobe.sh'), ('vendor', 'vendor_modprobe.sh')):
@@ -348,10 +388,15 @@ def main():
     for name in ('kernel-out', 'module-stage', 'policy', 'output', 'depmod', 'strip'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--odm-root', type=Path)
+    parser.add_argument('--recovery', action='store_true',
+                        help='add a separate recovery list and its own early copies from vendor_dlkm')
+    parser.add_argument('--recovery-touch', action='store_true',
+                        help='also stage experimental Goodix modules (requires --recovery)')
     args = parser.parse_args()
     try:
         result = stage(args.kernel_out.resolve(), args.module_stage.resolve(), args.policy.resolve(),
-                       args.output.absolute(), args.depmod.absolute(), args.strip.absolute(), args.odm_root)
+                       args.output.absolute(), args.depmod.absolute(), args.strip.absolute(), args.odm_root,
+                       recovery=args.recovery, recovery_touch=args.recovery_touch)
     except (OSError, ValueError, KeyError, TypeError, struct.error, subprocess.CalledProcessError) as error:
         parser.exit(1, f'FAIL: {error}\n')
     print(f'PASS: {result["selected_module_count"]} staged modules; Android text indexes and strip invariants; NOT boot-qualified')

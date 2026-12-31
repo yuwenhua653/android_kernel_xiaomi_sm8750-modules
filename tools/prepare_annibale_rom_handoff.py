@@ -13,6 +13,8 @@ import shutil
 import subprocess
 
 from annibale_ramdisk import require
+from annibale_recovery_handoff import (CHARGER, CHARGER_SHA256, RECOVERY_AUDIO, RECOVERY_RC, TOUCH_RC,
+                                       convert_recovery, recovery_modules)
 from build_annibale_native_images import file_sha, verify_stage
 from stage_annibale_android import loader, write_make_example
 from audit_annibale_vendor_blobs import deduplicate_entries
@@ -25,13 +27,14 @@ UEVENTD = 'rootdir/etc/ueventd.qcom.rc'
 HANDOFF_INPUTS = ('BoardConfig.mk', 'device.mk', 'proprietary-files.txt', 'rootdir/Android.bp', UEVENTD)
 
 
-def convert(files, modules=()):
+def convert(files, modules=(), *, recovery=()):
     """Only convert reviewed owners; reject unexpected text rather than fuzzy edits."""
     before = dict(files)
     board = files['BoardConfig.mk']
     start, end = board.index('# Kernel prebuilt\n'), board.index('# Partitions\n')
     require(board.count('androidboot.load_modules_parallel=true') == 1, 'bootconfig owner changed')
-    board = board[:start] + '# Source-built kernel handoff (partial normal-boot qualification)\n' + \
+    scope = 'normal and recovery' if recovery else 'normal-boot'
+    board = board[:start] + f'# Source-built kernel handoff (partial {scope} qualification)\n' + \
         f'include {HANDOFF_PATH}/BoardConfig.mk\n\n' + board[end:]
     board = board.replace('androidboot.load_modules_parallel=true', 'androidboot.load_modules_parallel=false')
     old_policy = 'include device/qcom/sepolicy_vndr/SEPolicy.mk'
@@ -43,6 +46,8 @@ def convert(files, modules=()):
     old_copy = '$(LOCAL_PATH)/rootdir/etc/fstab.qcom:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/fstab.qcom'
     require(files['device.mk'].count(old_copy) == 1, 'first-stage fstab owner changed')
     files['device.mk'] = files['device.mk'].replace(old_copy, old_copy.replace('/rootdir/etc/fstab.qcom:', '/rootdir/etc/fstab.annibale-oss:'))
+    if recovery:
+        convert_recovery(files, recovery)
     files['device.mk'] += f'\n# Source-built module loaders; replaces extracted script owners.\ninclude {HANDOFF_PATH}/Product.mk\n'
     old_src = 'src: "etc/fstab.qcom",'
     require(files['rootdir/Android.bp'].count(old_src) == 1, 'vendor fstab owner changed')
@@ -62,9 +67,10 @@ def convert(files, modules=()):
     camera_rules = [node + ' 0666 root root' for name, node in CAMERA_NODES.items() if name in modules]
     if camera_rules:
         files[UEVENTD] = files[UEVENTD].rstrip('\n') + '\n\n' + '\n'.join(camera_rules) + '\n'
-    # Keep the existing recovery fstab untouched; this is normal-boot work.
-    patch = ''.join(''.join(difflib.unified_diff(before[p].splitlines(True), files[p].splitlines(True),
-                    fromfile='a/' + p, tofile='b/' + p)) for p in sorted(files) if files[p] != before[p])
+    # Leave TARGET_RECOVERY_FSTAB untouched. The modem-only mount uses a separate file.
+    patch = ''.join(''.join(difflib.unified_diff(before.get(p, '').splitlines(True), files[p].splitlines(True),
+                    fromfile='a/' + p if p in before else '/dev/null', tofile='b/' + p))
+                    for p in sorted(files) if files[p] != before.get(p))
     return files, patch
 
 
@@ -79,6 +85,7 @@ def main():
     images = json.loads((args.native_images / 'validation.json').read_text())
     require(images['status'] == 'offline_images_passed' and images['flashable'] is False and images['display_mode'] == 'native' and
             images['stage_validation_sha256'] == file_sha(stage / 'validation.json') and
+            images.get('recovery') == result.get('recovery') and
             images['family'] == result['audio_variant'], 'image/stage mismatch')
     for name in ('.config', 'arch/arm64/boot/Image', 'Module.symvers', 'include/config/kernel.release'):
         require(file_sha(args.kernel_out / name) == result['kernel_input_sha256'][name], 'kernel/stage mismatch')
@@ -88,8 +95,16 @@ def main():
     head = subprocess.check_output(['git', '-C', str(reference), 'rev-parse', 'HEAD'], text=True).strip()
     require(head == REFERENCE_COMMIT, 'unreviewed ROM reference commit')
     require(not subprocess.check_output(['git', '-C', str(reference), 'status', '--porcelain']), 'reference tree must be clean')
+    entries = [dict(e, partition=e['destination'].split('/')[0]) for e in result['modules']]
+    recovery = recovery_modules(stage, entries, validation=result)
     files = {p: (reference / p).read_text() for p in HANDOFF_INPUTS}
-    converted, patch = convert(files, {entry['name'] for entry in result['modules']})
+    if recovery:
+        require(file_sha(reference / CHARGER) == CHARGER_SHA256, 'recovery firmware fstab changed')
+        files[RECOVERY_RC] = (reference / RECOVERY_RC).read_text()
+        if result['recovery']['touch']:
+            require(not (reference / TOUCH_RC).exists() and not (reference / TOUCH_RC).is_symlink(),
+                    'existing recovery touch script')
+    converted, patch = convert(files, {entry['name'] for entry in entries}, recovery=recovery)
     fstab = (repo / 'configs/annibale/native/fstab.qcom').read_text()
     patch += ''.join(difflib.unified_diff([], fstab.splitlines(True),
                      fromfile='/dev/null', tofile='b/rootdir/etc/fstab.annibale-oss'))
@@ -109,7 +124,6 @@ def main():
     shutil.copyfile(args.native_images / 'dtbo.img', handoff / 'dtbo.img')
     for partition in ('vendor_boot', 'system_dlkm', 'vendor_dlkm'):
         shutil.copytree(stage / partition, handoff / 'modules' / partition)
-    entries = [dict(e, partition=e['destination'].split('/')[0]) for e in result['modules']]
     write_make_example(handoff, {'entries': entries})
     (handoff / 'BoardConfig.modules.mk.example').rename(handoff / 'Modules.mk')
     (handoff / 'Product.modules-loader.mk.example').unlink()
@@ -133,8 +147,9 @@ def main():
         'VERSION = 6\nPATCHLEVEL = 6\n.PHONY: headers_install all\n'
         'headers_install:\n\t@test -n "$(O)"\n\t@mkdir -p "$(O)/usr/include"\n'
         '\t@cp -a "$(CURDIR)/include/." "$(O)/usr/include/"\nall:\n\t@true\n')
+    scope = 'normal and recovery' if recovery else 'normal-boot'
     (handoff / 'BoardConfig.mk').write_text(f'''# SPDX-License-Identifier: GPL-2.0-only
-# Partial normal-boot handoff, not a full device qualification.
+# Partial {scope} handoff, not a full device qualification.
 ANNIBALE_KERNEL_HANDOFF := {HANDOFF_PATH}
 ANNIBALE_MODULE_STAGE := $(ANNIBALE_KERNEL_HANDOFF)/modules
 TARGET_NO_KERNEL_OVERRIDE := true
@@ -169,8 +184,21 @@ PRODUCT_BUILD_INIT_BOOT_IMAGE := true
               'unverified': ['Full native Android 17 ROM and proprietary firmware/HAL compatibility',
                              'Re-extracted vendor tree must not retain conflicting loader owners',
                              'Actual init service graph, vendor tools and enforcing policy',
-                             'Recovery/charger module lists and physical partition/AVB configuration',
+                             'Recovery and charger boot, fastbootd, physical partition/AVB configuration'
+                             if recovery else 'Recovery/charger module lists and physical partition/AVB configuration',
                              'Device driver coverage, amplifier identity and first boot']}
+    if recovery:
+        report['recovery'] = {
+            'module_count': len(recovery),
+            'modules_load_sha256': file_sha(stage / 'vendor_boot/lib/modules/modules.load.recovery'),
+            'early_init_insmods_replaced': list(RECOVERY_AUDIO),
+            'charger_fstab_sha256': CHARGER_SHA256,
+            'charging_qualified': False, 'recovery_image_built': False}
+        report['unverified'].append('Recovery thermal and JEITA votes lack charging strategy providers')
+        if result['recovery']['touch']:
+            report['recovery']['touch'] = True
+            report['unverified'].append(
+                'Recovery touch requires Goodix registration, firmware and vendor_init access to enable_touch_raw')
     (out / 'validation.json').write_text(json.dumps(report, indent=2) + '\n')
     manifest = {str(p.relative_to(out)): {'sha256': file_sha(p), 'size': p.stat().st_size}
                 for p in sorted(out.rglob('*')) if p.is_file()}
