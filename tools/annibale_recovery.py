@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 
 from annibale_ramdisk import require
-from annibale_recovery_handoff import RAMDISK, RECOVERY_AUDIO, recovery_modules
+from annibale_recovery_handoff import RAMDISK, RECOVERY_AUDIO, TOUCH_OPTIONS, recovery_modules
 from plan_annibale_modules import PARTITIONS, module_name, softdeps
 from prepare_annibale_oss_policy import PROFILE
 
@@ -22,14 +22,17 @@ BASE = (
     'repeater_qti_pmic_eusb2', 'ucsi_qti_glink', 'qti_pmic_glink',
     'qcom_q6v5_pas', 'qcom_glink_smem', 'qrtr_smd', 'qti_glink_adc',
     'bq27z561', 'mca_business_battery_comp', 'mca_business_charger_comp',
-    'mca_qcom_subpmic_proxy', 'mca_strategy_fg_comp', 'mca_charger_thermal',
-    'mca_vbat_ovp_monitor', 'mca_ibat_ocp_monitor', 'mca_buckchg_jeita', 'bcl_soc',
+    'mca_qcom_subpmic_proxy', 'mca_strategy_fg_comp',
+    'mca_vbat_ovp_monitor', 'mca_ibat_ocp_monitor', 'mca_connector_antiburn', 'bcl_soc',
 ) + RECOVERY_AUDIO
 TOUCH = ('xiaomi_touch', 'goodix_core')
 # These strategies can program charging hardware. They are not dependencies
 # of the UI, and the charge pump on this handset has not been identified.
-# The thermal and JEITA clients alone cannot establish safe charging.
-DEFERRED = {'sc8581', 'sc8581_sy6541', 'mca_ut_test', 'mca_strategy_quickchg', 'mca_strategy_buckchg'}
+# Both strategy clients poll once a second if the above providers are
+# absent. Keep them together with their providers in the normal plan.
+DEFERRED = {'sc8581', 'sc8581_sy6541', 'mca_ut_test', 'mca_strategy_quickchg',
+            'mca_strategy_buckchg', 'mca_basic_wireless', 'mca_quick_wireless',
+            'mca_charger_thermal', 'mca_buckchg_jeita'}
 BUILTIN = ('USB_DWC3', 'USB_DWC3_DUAL_ROLE', 'USB_GADGET', 'USB_F_FS',
            'USB_CONFIGFS', 'USB_CONFIGFS_F_FS', 'KEYBOARD_GPIO', 'INPUT_EVDEV',
            'SCSI_UFSHCD', 'SCSI_UFS_CRYPTO', 'POWER_SUPPLY', 'REGULATOR_FIXED_VOLTAGE',
@@ -126,6 +129,9 @@ def install(root, plan, touch):
         target = root / e['destination']
         require(not target.exists() and not target.is_symlink(), 'duplicate recovery destination')
         shutil.copyfile(root / 'vendor_dlkm/lib/modules' / target.name, target)
+    if touch:
+        with (root / RAMDISK / 'modules.options').open('xb') as out:
+            out.write(TOUCH_OPTIONS.encode())
     (root / RAMDISK / 'modules.load.recovery').write_bytes(data)
     return copies, record
 
@@ -176,6 +182,8 @@ def validate(root, report, plan=None):
     load = root / RAMDISK / 'modules.load.recovery'
     if 'recovery' not in report:
         require(not load.is_symlink() and not load.exists(), 'unexpected recovery list')
+        options = root / RAMDISK / 'modules.options'
+        require(not options.exists() and not options.is_symlink(), 'unexpected ramdisk options')
         return ()
     record = report['recovery']
     if plan is not None:

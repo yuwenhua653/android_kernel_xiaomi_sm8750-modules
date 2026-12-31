@@ -19,6 +19,8 @@ static bool tracking_hooked;
 static void account_runtime(void *unused, struct task_struct *task, u64 delta,
 			    u64 vruntime)
 {
+	/* Capture the measurement window before filtering outside the lock. */
+	u64 generation = smp_load_acquire(&runtime_data.generation);
 	unsigned long flags;
 	unsigned int cpu = task_cpu(task);
 	u32 uid;
@@ -30,7 +32,9 @@ static void account_runtime(void *unused, struct task_struct *task, u64 delta,
 		return;
 
 	raw_spin_lock_irqsave(&runtime_lock, flags);
-	if (runtime_data.uid >= 0 && uid == runtime_data.uid)
+	/* A same-UID reset or a switch away and back also invalidates delta. */
+	if (generation == runtime_data.generation &&
+	    runtime_data.uid >= 0 && uid == runtime_data.uid)
 		runtime_data.cpu_ns[cpu] += delta;
 	raw_spin_unlock_irqrestore(&runtime_lock, flags);
 }
@@ -63,8 +67,9 @@ static int select_uid(int uid)
 	}
 	raw_spin_lock_irqsave(&runtime_lock, flags);
 	WRITE_ONCE(runtime_data.uid, uid);
-	runtime_data.generation++;
 	memset(runtime_data.cpu_ns, 0, sizeof(runtime_data.cpu_ns));
+	/* Publish the new UID and empty counters together to account_runtime(). */
+	smp_store_release(&runtime_data.generation, runtime_data.generation + 1);
 	raw_spin_unlock_irqrestore(&runtime_lock, flags);
 
 	if (uid < 0 && tracking_hooked) {

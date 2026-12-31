@@ -104,7 +104,7 @@ def validate_dep(text, entries, verification, preloaded=()):
 
 
 def write_make_example(output, plan):
-    from annibale_recovery_handoff import RAMDISK, recovery_modules
+    from annibale_recovery_handoff import RAMDISK, TOUCH_OPTIONS, recovery_modules, recovery_touch
     # The standalone stage and the ROM handoff use the same stage-relative paths.
     # The latter nests the staged partitions under modules/ and keeps only entries.
     stage_root = output / 'modules' if (output / 'modules').is_dir() else output
@@ -158,6 +158,8 @@ def write_make_example(output, plan):
         relative = f'{partition}/lib/modules/modules.options'
         staged = stage_root / relative
         expected = options if partition == 'vendor_dlkm' else ''
+        if partition == 'vendor_boot' and recovery_touch(recovery):
+            expected = TOUCH_OPTIONS
         if staged.is_symlink() or (staged.exists() != bool(expected)) or (
                 expected and (not staged.is_file() or staged.read_bytes() != expected.encode())):
             raise ValueError(f'missing or unexpected staged {relative}')
@@ -346,6 +348,8 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, 
                 if options:
                     (target / 'modules.options').write_text(options)
                     checked['module_options'] = options.splitlines()
+                if partition == 'vendor_boot' and recovery_touch:
+                    checked['module_options'] = annibale_recovery.TOUCH_OPTIONS.splitlines()
                 checked['installed_module_count'] = len(own)
                 checked['runtime_directory'] = '/' + (MOUNTS[partition] + '/' if MOUNTS[partition] else '') + 'lib/modules'
                 report['partitions'][partition] = checked
@@ -354,7 +358,7 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, 
             report['unverified'].append(
                 'Recovery charging excluded: pump identity unknown, thermal and JEITA votes unavailable')
             if recovery_touch:
-                report['unverified'].append('Goodix firmware, panel probe and coordinate input in recovery')
+                report['unverified'].append('Resident Goodix firmware, panel probe and coordinate input in recovery')
         scripts = temp / 'native-loader'
         scripts.mkdir()
         for mode, name in (('system', 'system_dlkm_modprobe.sh'), ('vendor', 'vendor_modprobe.sh')):

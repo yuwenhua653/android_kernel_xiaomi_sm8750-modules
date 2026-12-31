@@ -64,6 +64,12 @@ int goodix_ts_get_lockdown_info(struct goodix_ts_core *cd);
 int goodix_ts_power_off(struct goodix_ts_core *cd);
 int goodix_ts_power_on(struct goodix_ts_core *cd);
 static int goodix_set_thermal_temp(int temp, bool force);
+static void goodix_ts_release_connects(struct goodix_ts_core *core_data);
+
+/* Only the recovery ramdisk requests this at module insertion. */
+static bool recovery_coords;
+module_param(recovery_coords, bool, 0444);
+MODULE_PARM_DESC(recovery_coords, "Use resident firmware and direct touch coordinates in recovery");
 
 /**
  * __do_register_ext_module - register external module
@@ -1532,8 +1538,12 @@ void goodix_ts_report_finger(struct input_dev *dev,
 #endif
 
 	mutex_lock(&dev->mutex);
+	if (recovery_coords)
+		pre_finger_num = !!goodix_core_data->touch_id;
 
 #ifdef TOUCH_FOD_SUPPORT
+	if (recovery_coords)
+		goto finger_pos;
 	if ((goodix_core_data->eventsdata & 0x08) && ((driver_get_touch_mode(TOUCH_ID, Touch_Fod_Enable) == 1) ||
 						(driver_get_touch_mode(TOUCH_ID, Touch_Fod_Enable) == 2) ||
 						(driver_get_touch_mode(TOUCH_ID, Touch_Fod_Enable) == 3))
@@ -1578,7 +1588,8 @@ finger_pos:
 			input_report_abs(dev, ABS_MT_POSITION_Y,
 					touch_data->coords[i].y);
 #ifdef TOUCH_FOD_SUPPORT
-			if ((goodix_core_data->eventsdata & 0x08) != 0x08 || !driver_get_touch_mode(TOUCH_ID, Touch_Fod_Enable))
+			if (recovery_coords || (goodix_core_data->eventsdata & 0x08) != 0x08 ||
+			    !driver_get_touch_mode(TOUCH_ID, Touch_Fod_Enable))
 				touch_data->overlay = 0;
 #endif
 			input_report_abs(dev, ABS_MT_WIDTH_MAJOR, touch_data->overlay);
@@ -1617,17 +1628,71 @@ finger_pos:
 	mutex_unlock(&dev->mutex);
 }
 
+/*
+ * Use the controller's resident image. No config, firmware loader or
+ * forced-update worker is available in this mode. Recheck the same device
+ * after a reset before issuing either of the two protocol commands.
+ */
+static int goodix_recovery_coordinates(struct goodix_ts_core *cd)
+{
+	struct goodix_fw_version version = {};
+	int ret;
+
+	ret = cd->hw_ops->read_version(cd, &version);
+	if (ret)
+		return ret;
+	if (!version.patch_pid[0] || version.patch_pid[0] == 0xff ||
+	    !memcmp(version.rom_pid, "NOCODE", 6) ||
+	    !memcmp(version.patch_pid, "NOCODE", 6))
+		return -ENODEV;
+
+	ret = cd->hw_ops->get_ic_info(cd, &cd->ic_info);
+	if (ret)
+		return ret;
+
+	if (cd->init_stage != CORE_INIT_STAGE2) {
+		u8 chip_pid[8] = {};
+
+		/* Same Berlin D read-only PID check as goodix_check_key_info_test(). */
+		ret = cd->hw_ops->read_flash(cd, 0x1f031, chip_pid, sizeof(chip_pid));
+		if (ret)
+			return ret;
+		if (memcmp(chip_pid, version.patch_pid, 7))
+			return -ENODEV;
+		cd->fw_version = version;
+	} else if (memcmp(cd->fw_version.patch_pid, version.patch_pid,
+			  sizeof(version.patch_pid)) ||
+		   cd->fw_version.sensor_id != version.sensor_id) {
+		return -ENODEV;
+	}
+
+	cd->sync_mode = DIFF_AUTO_SYNC;
+	ret = goodix_htc_enable(0);
+	if (ret)
+		ts_err("recovery coordinate command failed: %d", ret);
+	return ret;
+}
+
 static int goodix_ts_request_handle(struct goodix_ts_core *cd,
 	struct goodix_ts_event *ts_event)
 {
 	struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
 	int ret = -1;
 
-	if (ts_event->request_code == REQUEST_TYPE_CONFIG)
+	if (ts_event->request_code == REQUEST_TYPE_CONFIG) {
+		if (recovery_coords)
+			return -EOPNOTSUPP;
 		ret = goodix_send_ic_config(cd, CONFIG_TYPE_NORMAL);
-	else if (ts_event->request_code == REQUEST_TYPE_RESET)
+	} else if (ts_event->request_code == REQUEST_TYPE_RESET) {
 		ret = hw_ops->reset(cd, GOODIX_NORMAL_RESET_DELAY_MS);
-	else
+		if (recovery_coords) {
+			goodix_ts_release_connects(cd);
+			if (!ret)
+				ret = goodix_recovery_coordinates(cd);
+			if (ret)
+				hw_ops->irq_enable(cd, false);
+		}
+	} else
 		ts_info("can not handle request type 0x%x",
 			ts_event->request_code);
 	if (ret)
@@ -1793,12 +1858,13 @@ static int goodix_ts_irq_setup(struct goodix_ts_core *core_data)
 	ret = devm_request_threaded_irq(&core_data->pdev->dev,
 					core_data->irq, NULL,
 					goodix_ts_threadirq_func,
-					ts_bdata->irq_flags | IRQF_ONESHOT,
+					ts_bdata->irq_flags | IRQF_ONESHOT |
+					(recovery_coords ? IRQF_NO_AUTOEN : 0),
 					"xiaomi_tp" GOODIX_CORE_DRIVER_NAME,
 					core_data);
 	if (ret < 0)
 		ts_err("Failed to requeset threaded irq:%d", ret);
-	else
+	else if (!recovery_coords)
 		atomic_set(&core_data->irq_enabled, 1);
 
 	return ret;
@@ -2055,7 +2121,12 @@ static int goodix_ts_input_dev_config(struct goodix_ts_core *core_data)
 				0, 100, 0, 0);
 #ifdef INPUT_TYPE_B_PROTOCOL
 #if LINUX_VERSION_CODE > KERNEL_VERSION(3, 7, 0)
-	input_mt_init_slots(input_dev, GOODIX_MAX_TOUCH, INPUT_MT_DIRECT);
+	r = input_mt_init_slots(input_dev, GOODIX_MAX_TOUCH, INPUT_MT_DIRECT);
+	if (r < 0) {
+		input_free_device(input_dev);
+		core_data->input_dev = NULL;
+		return r;
+	}
 #else
 	input_mt_init_slots(input_dev, GOODIX_MAX_TOUCH);
 #endif
@@ -2069,6 +2140,7 @@ static int goodix_ts_input_dev_config(struct goodix_ts_core *core_data)
 	if (r < 0) {
 		ts_err("Unable to register input device");
 		input_free_device(input_dev);
+		core_data->input_dev = NULL;
 		return r;
 	}
 
@@ -2118,6 +2190,7 @@ static int goodix_ts_pen_dev_config(struct goodix_ts_core *core_data)
 	if (r < 0) {
 		ts_err("Unable to register pen device");
 		input_free_device(pen_dev);
+		core_data->pen_dev = NULL;
 		return r;
 	}
 
@@ -2129,7 +2202,6 @@ void goodix_ts_input_dev_remove(struct goodix_ts_core *core_data)
 	if (!core_data->input_dev)
 		return;
 	input_unregister_device(core_data->input_dev);
-	input_free_device(core_data->input_dev);
 	core_data->input_dev = NULL;
 }
 
@@ -2138,8 +2210,36 @@ void goodix_ts_pen_dev_remove(struct goodix_ts_core *core_data)
 	if (!core_data->pen_dev)
 		return;
 	input_unregister_device(core_data->pen_dev);
-	input_free_device(core_data->pen_dev);
 	core_data->pen_dev = NULL;
+}
+
+/* Caller is outside the IRQ thread. Drain it before touching power or input. */
+static void goodix_recovery_quiesce(struct goodix_ts_core *cd)
+{
+	if (atomic_read(&cd->irq_enabled))
+		cd->hw_ops->irq_enable(cd, false);
+	synchronize_irq(cd->irq);
+	goodix_ts_release_connects(cd);
+}
+
+static int goodix_recovery_restore(struct goodix_ts_core *cd, bool cycle_power)
+{
+	int ret;
+
+	if (cycle_power) {
+		ret = goodix_ts_power_off(cd);
+		if (!ret)
+			ret = goodix_ts_power_on(cd);
+	} else {
+		ret = cd->hw_ops->resume(cd);
+	}
+	if (!ret)
+		ret = goodix_recovery_coordinates(cd);
+	if (!ret)
+		ret = cd->hw_ops->irq_enable(cd, true);
+	if (ret)
+		ts_err("failed to restore recovery touch: %d", ret);
+	return ret;
 }
 
 /**
@@ -2174,6 +2274,14 @@ static void goodix_ts_esd_work(struct work_struct *work)
 
 	if (!hw_ops->esd_check)
 		return;
+
+	if (recovery_coords) {
+		if (!atomic_read(&cd->irq_enabled) || hw_ops->esd_check(cd)) {
+			goodix_recovery_quiesce(cd);
+			goodix_recovery_restore(cd, true);
+		}
+		goto exit;
+	}
 
 	ret = hw_ops->esd_check(cd);
 	if (ret) {
@@ -2305,10 +2413,18 @@ static void goodix_ts_release_connects(struct goodix_ts_core *core_data)
 		input_mt_report_slot_state(input_dev,
 				MT_TOOL_FINGER, false);
 	}
+	if (recovery_coords) {
+		core_data->touch_id = 0;
+		input_report_key(input_dev, BTN_TOOL_FINGER, 0);
+	}
 	input_report_key(input_dev, BTN_TOUCH, 0);
 	input_mt_sync_frame(input_dev);
 	input_sync(input_dev);
 
+	if (recovery_coords) {
+		mutex_unlock(&input_dev->mutex);
+		return;
+	}
 	if (goodix_core_data->fingerprint_authstate == 0) {
 		update_fod_press_status(0);
 		ts_debug("fingerprint_authstate: %d update_fod_press_status \n",
@@ -3129,6 +3245,10 @@ int goodix_ts_stage2_init(struct goodix_ts_core *cd)
 		goto exit;
 	}
 	ts_info("success register irq");
+
+	/* Recovery publishes only the coordinate input and its PM callback. */
+	if (recovery_coords)
+		return 0;
 
 #ifdef CONFIG_FB
 	cd->fb_notifier.notifier_call = goodix_ts_fb_notifier_callback;
@@ -4321,6 +4441,115 @@ err_out:
 	return ret;
 }
 
+static int goodix_recovery_display(bool resume, u8 gesture_type)
+{
+	struct goodix_ts_core *cd = goodix_core_data;
+	int ret = 0;
+
+	if (!cd || cd->init_stage != CORE_INIT_STAGE2)
+		return -ENODEV;
+	mutex_lock(&cd->core_mutex);
+	if (resume) {
+		if (atomic_read(&cd->suspended)) {
+			ret = goodix_recovery_restore(cd, false);
+			if (ret)
+				ret = goodix_recovery_restore(cd, true);
+			if (!ret) {
+				atomic_set(&cd->suspended, 0);
+				if (cd->ts_esd.ts_core)
+					goodix_ts_esd_on(cd);
+			}
+		}
+	} else if (!atomic_read(&cd->suspended)) {
+		goodix_ts_esd_off(cd);
+		goodix_recovery_quiesce(cd);
+		atomic_set(&cd->suspended, 1);
+		ret = cd->hw_ops->suspend(cd);
+	}
+	mutex_unlock(&cd->core_mutex);
+	return ret;
+}
+
+static int goodix_recovery_start(struct goodix_ts_core *cd)
+{
+	int ret;
+
+	if (cd->bus->ic_type != IC_TYPE_BERLIN_D ||
+	    cd->bus->bus_type != GOODIX_BUS_TYPE_SPI ||
+	    strcmp(cd->board_data.fw, "goodix_firmware_annibale") ||
+	    strcmp(cd->board_data.cfg_bin, "goodix_cfg_group_annibale") ||
+	    strcmp(cd->board_data.thp_config_name, "annibale_gtp_thp_config.ini"))
+		return -ENODEV;
+	if (!cd->board_data.super_resolution_factor ||
+	    !cd->board_data.panel_max_x || !cd->board_data.panel_max_y)
+		return -EINVAL;
+	ret = goodix_ts_get_lockdown_info(cd);
+	if (ret)
+		return ret;
+	ret = goodix_match_panel(cd);
+	if (ret)
+		return ret;
+	ret = goodix_recovery_coordinates(cd);
+	if (ret)
+		return ret;
+
+	/* No THP buffers, firmware updater, debug interfaces or self-flash. */
+	init_completion(&cd->pm_resume_completion);
+	ret = goodix_ts_stage2_init(cd);
+	if (ret)
+		return ret;
+
+	memset(&hardware_param, 0, sizeof(hardware_param));
+	hardware_param.x_resolution = goodix_get_x_resolution();
+	hardware_param.y_resolution = goodix_get_y_resolution();
+	hardware_param.super_resolution_factor = cd->board_data.super_resolution_factor;
+	memset(&hardware_operation, 0, sizeof(hardware_operation));
+	hardware_operation.ic_resume_suspend = goodix_recovery_display;
+	ret = register_touch_panel(cd->bus->dev, TOUCH_ID, &hardware_param, &hardware_operation);
+	if (ret)
+		goto remove_input;
+
+	cd->init_stage = CORE_INIT_STAGE2;
+	ret = cd->hw_ops->irq_enable(cd, true);
+	if (ret) {
+		cd->init_stage = CORE_INIT_FAIL;
+		unregister_touch_panel(TOUCH_ID);
+		goto remove_input;
+	}
+	goodix_modules.core_data = cd;
+	core_module_prob_sate = CORE_MODULE_PROB_SUCCESS;
+	goodix_ts_esd_init(cd);
+	xiaomi_register_panel_notifier(cd->bus->dev, TOUCH_ID, PANEL_EVENT_NOTIFICATION_PRIMARY,
+				       PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_TOUCH);
+	ts_info("recovery coordinate input ready");
+	return 0;
+
+remove_input:
+	goodix_recovery_quiesce(cd);
+	goodix_ts_pen_dev_remove(cd);
+	goodix_ts_input_dev_remove(cd);
+	return ret;
+}
+
+static void goodix_recovery_stop(struct goodix_ts_core *cd)
+{
+	struct goodix_ts_esd *esd = &cd->ts_esd;
+
+	xiaomi_unregister_panel_notifier(cd->bus->dev, TOUCH_ID);
+	goodix_ts_esd_off(cd);
+	if (esd->ts_core)
+		goodix_ts_unregister_notifier(&esd->esd_notifier);
+	goodix_recovery_quiesce(cd);
+	unregister_touch_panel(TOUCH_ID);
+	goodix_ts_pen_dev_remove(cd);
+	goodix_ts_input_dev_remove(cd);
+	goodix_ts_power_off(cd);
+	cd->init_stage = CORE_INIT_FAIL;
+	goodix_modules.core_data = NULL;
+	goodix_core_data = NULL;
+	core_module_prob_sate = CORE_MODULE_REMOVED;
+}
+
 /**
  * goodix_ts_probe - called by kernel when Goodix touch
  *  platform driver is added.
@@ -4356,18 +4585,20 @@ static int goodix_ts_probe(struct platform_device *pdev)
 			xiaomi_touch_mievent_report_int(TOUCH_EVENT_PARAM_ERR, 0, "TpParamParseFail", "goodix", ERROR_DTS_PARSE);
 #endif
 			ts_err("failed parse device info form dts, %d", ret);
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_out;
 		}
 	} else {
 		ts_err("no valid device tree node found");
-		return -ENODEV;
+		ret = -ENODEV;
+		goto err_out;
 	}
 
 	core_data->hw_ops = goodix_get_hw_ops();
 	if (!core_data->hw_ops) {
 		ts_err("hw ops is NULL");
-		core_module_prob_sate = CORE_MODULE_PROB_FAILED;
-		return -EINVAL;
+		ret = -EINVAL;
+		goto err_out;
 	}
 	mutex_init(&core_data->core_mutex);
 	goodix_core_module_init();
@@ -4425,6 +4656,15 @@ static int goodix_ts_probe(struct platform_device *pdev)
 		/*goto err_out;*/
 	}
 
+	if (recovery_coords) {
+		if (!ret)
+			ret = goodix_recovery_start(core_data);
+		if (!ret)
+			return 0;
+		goodix_ts_power_off(core_data);
+		goto err_out;
+	}
+
 	ts_err("end dev_confirm");
 
 	/* generic notifier callback */
@@ -4464,6 +4704,8 @@ err_out:
 			devm_pinctrl_put(core_data->pinctrl);
 		}
 	core_data->pinctrl = NULL;
+	if (recovery_coords)
+		goodix_core_data = NULL;
 	ts_err("goodix_ts_core failed, ret:%d", ret);
 	return ret;
 }
@@ -4473,6 +4715,12 @@ static int goodix_ts_remove(struct platform_device *pdev)
 	struct goodix_ts_core *core_data = platform_get_drvdata(pdev);
 	struct goodix_ts_hw_ops *hw_ops = core_data->hw_ops;
 	struct goodix_ts_esd *ts_esd = &core_data->ts_esd;
+
+	if (recovery_coords) {
+		if (core_data->init_stage == CORE_INIT_STAGE2)
+			goodix_recovery_stop(core_data);
+		return 0;
+	}
 
 	/* Stop display-driven PM before dismantling controller resources. */
 	xiaomi_unregister_panel_notifier(core_data->bus->dev, TOUCH_ID);
@@ -4509,6 +4757,11 @@ static void goodix_ts_shutdown(struct platform_device *pdev)
 	ts_info("goodix_ts_shutdown enter");
 	if (!core_data)
 		return;
+	if (recovery_coords) {
+		if (core_data->init_stage == CORE_INIT_STAGE2)
+			goodix_recovery_stop(core_data);
+		return;
+	}
 	xiaomi_unregister_panel_notifier(core_data->bus->dev, TOUCH_ID);
 	xiaomi_stop_temperature_detection(TOUCH_ID);
 	/* Stop display notifications, then IRQ, before powering off. */

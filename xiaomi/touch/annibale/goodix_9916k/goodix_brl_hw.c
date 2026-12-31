@@ -178,26 +178,36 @@ static int brl_reset_after(struct goodix_ts_core *cd)
 
 static int brl_power_on(struct goodix_ts_core *cd, bool on)
 {
-	int ret = 0;
+	/* On startup, unwind only supplies successfully enabled here. */
+	bool iovdd_enabled = !on;
+	bool avdd_enabled = !on;
+	int ret = 0, err;
 	int iovdd_gpio = cd->board_data.iovdd_gpio;
 	int avdd_gpio = cd->board_data.avdd_gpio;
 	int reset_gpio = cd->board_data.reset_gpio;
 
-	if(on) {
-		if (iovdd_gpio > 0)
-			gpio_direction_output(iovdd_gpio, 1);
-		else if (cd->iovdd) {
+	if (on) {
+		if (iovdd_gpio > 0) {
+			ret = gpio_direction_output(iovdd_gpio, 1);
+			if (ret)
+				goto power_off;
+			iovdd_enabled = true;
+		} else if (cd->iovdd) {
 			ret = regulator_enable(cd->iovdd);
 			if (ret) {
 				ts_err("Failed to enable iovdd:%d", ret);
 				goto power_off;
 			}
+			iovdd_enabled = true;
 			ts_info("regulator enable iovdd success");
 		}
 
 		usleep_range(5000, 5100); /* T1 means iovdd enbaled before avdd*/
 		if (avdd_gpio > 0) {
 			ret = gpio_direction_output(avdd_gpio, 1);
+			if (ret)
+				goto power_off;
+			avdd_enabled = true;
 			ts_info("gpio[%d] set directionn return:%d", avdd_gpio, ret);
 			ts_info("gpio[%d] value is:%d", avdd_gpio, gpio_get_value(avdd_gpio));
 		} else if (cd->avdd) {
@@ -206,12 +216,15 @@ static int brl_power_on(struct goodix_ts_core *cd, bool on)
 				ts_err("Failed to enable avdd:%d", ret);
 				goto power_off;
 			}
+			avdd_enabled = true;
 			ts_info("regulator enable avdd success");
 			usleep_range(10000, 10100);
 		}
 
 		usleep_range(15000, 15100); /* T2 must longer than 10ms*/
-		gpio_direction_output(reset_gpio, 1);
+		ret = gpio_direction_output(reset_gpio, 1);
+		if (ret)
+			goto power_off;
 		ret = brl_reset_after(cd);
 		if (ret < 0) {
 			ts_err("reset_after process failed, ret = %d", ret);
@@ -225,25 +238,28 @@ power_off:
 	ts_info("tp power off");
 
 	/* RST→ [≥1ms] →AVDD/3.3V→ [≥0ms]→DVDD/1.8V */
-	gpio_direction_output(reset_gpio, 0);
-
+	err = gpio_direction_output(reset_gpio, 0);
+	if (!ret)
+		ret = err;
 	usleep_range(1000, 1100);
 
-	if (avdd_gpio > 0)
-		gpio_direction_output(avdd_gpio, 0);
-	else if (cd->avdd) {
-		ret = regulator_disable(cd->avdd);
-		if (ret)
-			ts_err("Failed to disable iovdd:%d", ret);
+	if (avdd_enabled && (avdd_gpio > 0 || cd->avdd)) {
+		err = avdd_gpio > 0 ? gpio_direction_output(avdd_gpio, 0) :
+				      regulator_disable(cd->avdd);
+		if (err)
+			ts_err("Failed to disable avdd:%d", err);
+		if (!ret)
+			ret = err;
 	}
 
-	usleep_range(5000, 5100); /*Ensure power-off sequence avdd after iovdd*/
-	if (iovdd_gpio > 0)
-		gpio_direction_output(iovdd_gpio, 0);
-	else if (cd->iovdd) {
-		ret = regulator_disable(cd->iovdd);
-		if (ret < 0)
-			ts_err("Failed to disable iovdd:%d", ret);
+	usleep_range(5000, 5100);
+	if (iovdd_enabled && (iovdd_gpio > 0 || cd->iovdd)) {
+		err = iovdd_gpio > 0 ? gpio_direction_output(iovdd_gpio, 0) :
+				       regulator_disable(cd->iovdd);
+		if (err)
+			ts_err("Failed to disable iovdd:%d", err);
+		if (!ret)
+			ret = err;
 	}
 
 	usleep_range(10000, 11000);
@@ -253,14 +269,16 @@ power_off:
 #define GOODIX_SLEEP_CMD	0x84
 int brl_suspend(struct goodix_ts_core *cd)
 {
-	struct goodix_ts_cmd sleep_cmd;
+	struct goodix_ts_cmd sleep_cmd = {};
+	int ret;
 
 	sleep_cmd.cmd = GOODIX_SLEEP_CMD;
 	sleep_cmd.len = 4;
-	if (cd->hw_ops->send_cmd(cd, &sleep_cmd))
+	ret = cd->hw_ops->send_cmd(cd, &sleep_cmd);
+	if (ret)
 		ts_err("failed send sleep cmd");
 
-	return 0;
+	return ret;
 }
 
 int brl_resume(struct goodix_ts_core *cd)
@@ -420,7 +438,7 @@ static int brl_send_cmd(struct goodix_ts_core *cd,
 
 	if (misc->cmd_addr == 0x0000) {
 		ts_err("invalid cmd addr:0x0000, skip cmd");
-		ret = -EINVAL;
+		return -EINVAL;
 	}
 
 	cmd->state = 0;
@@ -556,6 +574,7 @@ static int brl_flash_read(struct goodix_ts_core *cd,
 	u32 buffer_addr = cd->ic_info.misc.fw_buffer_addr;
 	u32 checksum = 0;
 	int read_len = len;
+	int finish_ret;
 	flash_head_info_t head_info = {0};
 
 	if ((read_len % 2) != 0)
@@ -601,12 +620,12 @@ static int brl_flash_read(struct goodix_ts_core *cd,
 	memcpy(buf, tmp_buf + sizeof(flash_head_info_t), read_len);
 
 read_end:
-	ret = goodix_flash_cmd(cd, FLASH_CMD_FINISH, FLASH_CMD_STATUS_PASS, FLASH_CMD_RETRY);
-	if (ret)
-		ts_err("failed wait for flash ready, ret: %d", ret);
+	finish_ret = goodix_flash_cmd(cd, FLASH_CMD_FINISH, FLASH_CMD_STATUS_PASS, FLASH_CMD_RETRY);
+	if (finish_ret)
+		ts_err("failed wait for flash ready, ret: %d", finish_ret);
 	kfree(tmp_buf);
 	msleep(20);
-	return ret;
+	return ret ? ret : finish_ret;
 }
 static int brl_flash_write(struct goodix_ts_core *cd,
 		unsigned int addr, unsigned char *buf,
@@ -1460,9 +1479,9 @@ static int goodix_touch_handler(struct goodix_ts_core *cd,
 		return -EINVAL;
 	}
 	if (unlikely(touch_num > 2)) {
-		ret = hw_ops->read(cd,misc->touch_data_addr +
-			pre_buf_len,&buffer[pre_buf_len],
-			(touch_num - 2) * BYTES_PER_POINT + 2 + 8);
+		/* The initial read already counted COOR_DATA_CHECKSUM_SIZE. */
+		ret = hw_ops->read(cd, misc->touch_data_addr + pre_buf_len,
+			&buffer[pre_buf_len], (touch_num - 2) * BYTES_PER_POINT + 8);
 		if (ret) {
 			ts_debug("failed get touch data");
 			return ret;
@@ -1624,8 +1643,13 @@ static int brl_event_handler(struct goodix_ts_core *cd,
 		return -EINVAL;
 	}
 
-	if (event_status & GOODIX_TOUCH_EVENT)
-		goodix_touch_handler(cd, ts_event, pre_buf, pre_read_len);
+	if (event_status & GOODIX_TOUCH_EVENT) {
+		ret = goodix_touch_handler(cd, ts_event, pre_buf, pre_read_len);
+		if (ret) {
+			hw_ops->after_event_handler(cd);
+			return ret;
+		}
+	}
 
 	if (event_status & GOODIX_REQUEST_EVENT) {
 		ts_event->event_type = EVENT_REQUEST;
@@ -2063,7 +2087,7 @@ static int brl_game(struct goodix_ts_core *cd, u8 data0, u8 data1, bool on)
 static int goodix_htc_enable_touch_raw(int en)
 {
 	struct goodix_ts_hw_ops *hw_ops;
-	struct goodix_ts_cmd raw_cmd;
+	struct goodix_ts_cmd raw_cmd = {};
 	int ret;
 
 	ts_info("enter");
@@ -2081,10 +2105,8 @@ static int goodix_htc_enable_touch_raw(int en)
 	ret = hw_ops->send_cmd(goodix_core_data, &raw_cmd);
 	if (ret)
 		ts_err("failed send rawdata cmd %d, ret %d", en, ret);
-	else {
+	else
 		ts_info("success send rawdata cmd %d", en);
-		goodix_core_data->enable_touch_raw = en;
-	}
 
 	return ret;
 }
@@ -2093,7 +2115,7 @@ static int goodix_htc_enable_touch_raw(int en)
 static int goodix_htc_enable_touch_coord(int en)
 {
 	struct goodix_ts_hw_ops *hw_ops;
-	struct goodix_ts_cmd tmp_cmd;
+	struct goodix_ts_cmd tmp_cmd = {};
 	int ret;
 
 	ts_info("enter");

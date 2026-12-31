@@ -194,11 +194,13 @@ PRODUCT_BUILD_INIT_BOOT_IMAGE := true
             'early_init_insmods_replaced': list(RECOVERY_AUDIO),
             'charger_fstab_sha256': CHARGER_SHA256,
             'charging_qualified': False, 'recovery_image_built': False}
-        report['unverified'].append('Recovery thermal and JEITA votes lack charging strategy providers')
+        report['unverified'].append('Recovery excludes charging strategies and their dependent thermal and JEITA clients')
         if result['recovery']['touch']:
             report['recovery']['touch'] = True
+            report['recovery']['ramdisk_options_sha256'] = file_sha(
+                stage / 'vendor_boot/lib/modules/modules.options')
             report['unverified'].append(
-                'Recovery touch requires Goodix registration, firmware and vendor_init access to enable_touch_raw')
+                'Recovery coordinates require resident Goodix firmware and successful panel and input registration')
     (out / 'validation.json').write_text(json.dumps(report, indent=2) + '\n')
     manifest = {str(p.relative_to(out)): {'sha256': file_sha(p), 'size': p.stat().st_size}
                 for p in sorted(out.rglob('*')) if p.is_file()}

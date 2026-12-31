@@ -473,9 +473,6 @@ int register_touch_panel(struct device *dev, s8 touch_id, hardware_param_t *hard
 	if (hardware_operation)
 		memcpy(&xiaomi_touch_driver_param->hardware_operation, hardware_operation, sizeof(hardware_operation_t));
 
-	/* create proc node */
-	xiaomi_touch_create_proc(xiaomi_touch_driver_param);
-
 	/* init xiaomi touch driver param */
 	xiaomi_touch_data = &xiaomi_touch.xiaomi_touch_data[touch_id];
 	memset(xiaomi_touch_data, 0, sizeof(xiaomi_touch_data_t));
@@ -501,7 +498,7 @@ int register_touch_panel(struct device *dev, s8 touch_id, hardware_param_t *hard
 		xiaomi_touch_data->frame_data_mmap_base = kzalloc_retry(alloc_size, 3);
 		if (!xiaomi_touch_data->frame_data_mmap_base) {
 			LOG_ERROR("touch id %d alloc frame data memory failed!", touch_id);
-			return -1;
+			goto alloc_failed;
 		}
 		LOG_DEBUG("frame data base %p, size %u", xiaomi_touch_data->frame_data_mmap_base, alloc_size);
 		xiaomi_touch_data->frame_data_mmap_phy_base = virt_to_phys(xiaomi_touch_data->frame_data_mmap_base);
@@ -517,7 +514,7 @@ int register_touch_panel(struct device *dev, s8 touch_id, hardware_param_t *hard
 		xiaomi_touch_data->raw_data_mmap_base = kzalloc_retry(alloc_size, 3);
 		if (!xiaomi_touch_data->raw_data_mmap_base) {
 			LOG_ERROR("touch id %d alloc raw data memory failed!", touch_id);
-			return -1;
+			goto alloc_failed;
 		}
 		LOG_DEBUG("raw data base %p, size %u", xiaomi_touch_data->raw_data_mmap_base, alloc_size);
 		xiaomi_touch_data->raw_data_mmap_phy_base = virt_to_phys(xiaomi_touch_data->raw_data_mmap_base);
@@ -527,18 +524,22 @@ int register_touch_panel(struct device *dev, s8 touch_id, hardware_param_t *hard
 		WQ_UNBOUND | WQ_HIGHPRI | WQ_CPU_INTENSIVE, 1);
 	if (!xiaomi_touch_data->event_wq) {
 		LOG_ERROR("ERROR: Cannot create work thread");
-		return -1;
+		goto alloc_failed;
 	}
 
 	/* alloc poll data memory */
 	xiaomi_touch_data->poll_data = kzalloc_retry(sizeof(htc_ic_polldata_t), 3);
 	if (!xiaomi_touch_data->poll_data) {
 		LOG_ERROR("alloc poll data memory is failed!");
-		return -1;
+		goto alloc_failed;
 	}
 
 	/* init list */
 	INIT_LIST_HEAD(&xiaomi_touch_data->private_data_list);
+
+	/* Recovery provides input and display PM only. */
+	if (xiaomi_touch_data->frame_data_size || xiaomi_touch_data->raw_data_size)
+		xiaomi_touch_create_proc(xiaomi_touch_driver_param);
 
 	/* print hardware param*/
 	if (hardware_operation && hardware_param) {
@@ -582,6 +583,15 @@ int register_touch_panel(struct device *dev, s8 touch_id, hardware_param_t *hard
 #endif
 	return 0;
 
+alloc_failed:
+	if (xiaomi_touch_data->event_wq)
+		destroy_workqueue(xiaomi_touch_data->event_wq);
+	kzalloc_free(xiaomi_touch_data->raw_data_mmap_base);
+	kzalloc_free(xiaomi_touch_data->frame_data_mmap_base);
+	memset(xiaomi_touch_data, 0, sizeof(*xiaomi_touch_data));
+	memset(&xiaomi_touch_driver_param->hardware_param, 0, sizeof(hardware_param_t));
+	memset(&xiaomi_touch_driver_param->hardware_operation, 0, sizeof(hardware_operation_t));
+	return -ENOMEM;
 }
 EXPORT_SYMBOL_GPL(register_touch_panel);
 
@@ -611,8 +621,9 @@ void unregister_touch_panel(s8 touch_id)
 		xiaomi_touch_data->raw_data_mmap_phy_base = 0;
 	}
 
-	/* remove proc node */
-	xiaomi_touch_remove_proc(touch_id);
+	/* Input-only panels never created a THP proc node. */
+	if (xiaomi_touch_data && (xiaomi_touch_data->frame_data_size || xiaomi_touch_data->raw_data_size))
+		xiaomi_touch_remove_proc(touch_id);
 
 	/* clear driver param */
 	xiaomi_touch_driver_param = get_xiaomi_touch_driver_param(touch_id);
@@ -627,6 +638,11 @@ void unregister_touch_panel(s8 touch_id)
 
 	/* complete unregister */
 	xiaomi_touch.panel_register_mask &= ~(1 << touch_id);
+	if (xiaomi_touch_data && !xiaomi_touch_data->frame_data_size &&
+	    !xiaomi_touch_data->raw_data_size && xiaomi_touch_data->event_wq) {
+		destroy_workqueue(xiaomi_touch_data->event_wq);
+		xiaomi_touch_data->event_wq = NULL;
+	}
 	LOG_INFO("current panel_register_mask is %d", xiaomi_touch.panel_register_mask);
 
 }
@@ -656,7 +672,14 @@ static void xiaomi_touch_resume_work(struct work_struct *work)
 	xiaomi_notify_sensorhub_enable(touch_id, false, false);
 #endif
 	if (xiaomi_touch_driver_param->hardware_operation.ic_resume_suspend) {
-		xiaomi_touch_driver_param->hardware_operation.ic_resume_suspend(true, xiaomi_get_gesture_type(touch_id));
+		int ret = xiaomi_touch_driver_param->hardware_operation.ic_resume_suspend(
+				true, xiaomi_get_gesture_type(touch_id));
+
+		/* Keep a failed recovery resume eligible for the next unblank. */
+		if (ret && !xiaomi_touch_data->frame_data_size && !xiaomi_touch_data->raw_data_size) {
+			LOG_ERROR("touch id %d resume failed: %d", touch_id, ret);
+			return;
+		}
 	}
 #ifdef TOUCH_THP_SUPPORT
 	add_common_data_to_buf(touch_id, SET_CUR_VALUE, Touch_Suspend, 1, &value);

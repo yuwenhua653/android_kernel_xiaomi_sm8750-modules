@@ -6,6 +6,7 @@ from pathlib import Path
 from annibale_ramdisk import require
 from check_annibale_rom_paths import digest
 from plan_annibale_modules import PARTITIONS, module_name
+from verify_annibale_modules import module_info
 
 
 RAMDISK = 'vendor_boot/lib/modules'
@@ -16,7 +17,9 @@ CHARGER_SHA256 = 'ea20ec5865dbfc2d877fcd7cc407f2eb58a1e7c89f3b9ed2389dc7f996dade
 RECOVERY_AUDIO = ('q6_pdr_dlkm', 'q6_notifier_dlkm', 'snd_event_dlkm',
                   'gpr_dlkm', 'spf_core_dlkm', 'adsp_loader_dlkm')
 TOUCH_MODULES = ('xiaomi_touch.ko', 'goodix_core.ko')
-TOUCH_NODE = '/sys/devices/virtual/touch/touch_dev/enable_touch_raw'
+# The early index is shared. Only the recovery list requests goodix_core.
+# The normal loader searches the vendor_dlkm index with its own options.
+TOUCH_OPTIONS = 'options goodix_core recovery_coords=1\n'
 TOUCH_RC = 'rootdir/etc/init.annibale-recovery-touch.rc'
 
 
@@ -26,12 +29,37 @@ def recovery_touch(names):
     return bool(selected)
 
 
+def check_touch_options(stage, touch):
+    root = stage / RAMDISK
+    options = root / 'modules.options'
+    if touch:
+        require(not options.is_symlink() and options.is_file() and
+                options.read_bytes() == TOUCH_OPTIONS.encode(), 'missing or conflicting recovery touch options')
+        info, _ = module_info(root / 'goodix_core.ko')
+        params = [s for s in info.get('parmtype', ()) if s.partition(':')[0] == 'recovery_coords']
+        require(info.get('name') == ['goodix_core'] and params == ['recovery_coords:bool'],
+                'Goodix module lacks the recovery coordinate parameter')
+    else:
+        require(not options.is_symlink() and not options.exists(), 'unexpected ramdisk options')
+    for part in ('vendor_dlkm', 'system_dlkm'):
+        late = stage / part / 'lib/modules/modules.options'
+        require(not late.is_symlink(), 'linked late module options')
+        if late.exists():
+            for line in late.read_text().splitlines():
+                words = line.partition('#')[0].split()
+                if len(words) >= 2:
+                    # Match libmodprobe's CanonicalizeModulePath, including full paths.
+                    require(Path(words[1]).name.removesuffix('.ko').replace('-', '_') != 'goodix_core',
+                            'Goodix options conflict with normal loading')
+
+
 def recovery_modules(stage, entries, *, validation=None):
     """Return original basenames in first-stage recovery order, or () for normal only."""
     root = stage / RAMDISK
     load = root / 'modules.load.recovery'
     if not load.exists() and not load.is_symlink():
         require(validation is None or 'recovery' not in validation, 'validated recovery module list missing')
+        check_touch_options(stage, False)
         return ()
     normal = root / 'modules.load'
     require(all(p.is_file() and not p.is_symlink() for p in (normal, load)),
@@ -75,6 +103,7 @@ def recovery_modules(stage, entries, *, validation=None):
             expected = digest(source)
             require(expected == entry.get('installed_sha256', expected) and
                     (source == copy or digest(copy) == expected), 'different recovery module: ' + name)
+    check_touch_options(stage, touch)
     return names
 
 
@@ -100,16 +129,5 @@ def convert_recovery(files, names):
                 not any(line.split()[:1] == ['write'] and 'enable_touch_raw' in line.partition('#')[0]
                         for path, text in files.items() if path.endswith('.rc') for line in text.splitlines()),
                 'existing recovery touch owner')
-        # The reference init.recovery.qcom.rc is a system rc. Android init
-        # dispatches vendor rc wait/write via vendor_init. Keep this file out
-        # of normal /vendor, and run after recovery's firmware mount triggers.
-        files[TOUCH_RC] = (
-            '# SPDX-License-Identifier: Apache-2.0\n'
-            '# Recovery only. Request coordinates without the normal THP userspace.\n'
-            'on boot\n'
-            f'    wait {TOUCH_NODE} 2\n'
-            f'    write {TOUCH_NODE} 0\n')
-        device += (f'PRODUCT_COPY_FILES += $(LOCAL_PATH)/{TOUCH_RC}:'
-                   f'$(TARGET_COPY_OUT_RECOVERY)/root/vendor/etc/init/{Path(TOUCH_RC).name}\n')
     files[RECOVERY_RC] = rc.replace(block, '# First stage loads the ADSP modules via modules.load.recovery.\n')
     files['device.mk'] = device

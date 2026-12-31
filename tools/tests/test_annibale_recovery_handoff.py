@@ -6,10 +6,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from annibale_recovery_handoff import (RAMDISK, RECOVERY_AUDIO, RECOVERY_RC, TOUCH_MODULES,
-                                       TOUCH_NODE, TOUCH_RC, convert_recovery, recovery_modules)
+                                       TOUCH_OPTIONS, TOUCH_RC, convert_recovery, recovery_modules)
 from stage_annibale_android import write_make_example
 
 
@@ -63,6 +64,64 @@ all:
         self.generate()
         self.assertEqual(self.make().stdout, run.stdout)
 
+    def add_touch(self):
+        for name in TOUCH_MODULES:
+            rel = 'vendor_dlkm/lib/modules/' + name
+            self.entries.append({'partition': 'vendor_dlkm', 'destination': rel})
+            (self.stage / rel).write_text(name)
+            (self.root / name).write_text(name)
+        (self.root / 'modules.load.recovery').write_text(self.recovery + ''.join(n + '\n' for n in TOUCH_MODULES))
+        (self.root / 'modules.options').write_text(TOUCH_OPTIONS)
+
+    @patch('annibale_recovery_handoff.module_info')
+    def test_reviewed_early_option_has_one_owner_and_no_late_copy(self, info):
+        self.add_touch()
+        info.return_value = ({'name': ['goodix_core'], 'parmtype': ['recovery_coords:bool']}, {})
+        self.generate()
+        self.assertEqual(info.call_args.args[0], self.root / 'goodix_core.ko')
+        with (self.out / 'Makefile').open('a') as out:
+            out.write('\t@echo "$(BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE)"\n'
+                      '\t@echo "vendor=$(BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE)"\n')
+        run = self.make()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = run.stdout.splitlines()
+        self.assertNotIn('goodix_core', lines[1])
+        self.assertIn('goodix_core.ko', lines[2])
+        self.assertEqual(lines[-2:], ['modules/vendor_boot/lib/modules/modules.options', 'vendor='])
+        for value in ('', 'other'):
+            self.assertNotEqual(self.make('BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE=' + value).returncode, 0)
+        (self.out / 'other').write_text('options goodix-core recovery_coords=1\n')
+        self.assertNotEqual(self.make('BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE=other').returncode, 0)
+
+    @patch('annibale_recovery_handoff.module_info')
+    def test_rejects_old_modules_or_leaked_parameter(self, info):
+        self.add_touch()
+        for types in ([], ['recovery_coords:int'], ['recovery_coords:bool'] * 2):
+            info.return_value = ({'name': ['goodix_core'], 'parmtype': types}, {})
+            with self.assertRaisesRegex(ValueError, 'coordinate parameter'):
+                self.generate()
+        info.return_value = ({'name': ['goodix_core'], 'parmtype': ['recovery_coords:bool']}, {})
+        for part in ('system_dlkm', 'vendor_dlkm'):
+            late = self.stage / part / 'lib/modules/modules.options'
+            for name in ('goodix-core.ko', '/vendor/lib/modules/goodix-core.ko', 'goodix_core'):
+                late.write_text(f'options {name} recovery_coords=1\n')
+                with self.assertRaisesRegex(ValueError, 'normal loading'):
+                    self.generate()
+            late.unlink()
+        options = self.root / 'modules.options'
+        for data in ('', TOUCH_OPTIONS * 2, 'options goodix_core recovery_coords=0\n'):
+            options.write_text(data)
+            with self.assertRaisesRegex(ValueError, 'recovery touch options'):
+                self.generate()
+        options.unlink()
+        with self.assertRaisesRegex(ValueError, 'recovery touch options'):
+            self.generate()
+
+    def test_no_options_for_plain_recovery(self):
+        (self.root / 'modules.options').write_text(TOUCH_OPTIONS)
+        with self.assertRaisesRegex(ValueError, 'unexpected ramdisk options'):
+            self.generate()
+
     def test_rejects_duplicate_owners_and_external_recovery_only_policy(self):
         self.generate()
         for arg in ('BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD=stock.ko',
@@ -112,7 +171,10 @@ all:
         with self.assertRaisesRegex(ValueError, 'list missing'):
             recovery_modules(self.stage, self.entries, validation=validation)
 
-    def test_touch_list_requires_explicit_selection_and_both_vendor_modules(self):
+    @patch('annibale_recovery_handoff.module_info')
+    def test_touch_list_requires_explicit_selection_and_both_vendor_modules(self, info):
+        info.return_value = ({'name': ['goodix_core'], 'parmtype': ['recovery_coords:bool']}, {})
+        (self.root / 'modules.options').write_text(TOUCH_OPTIONS)
         for name in TOUCH_MODULES:
             dest = f'vendor_dlkm/lib/modules/{name}'
             self.entries.append({'partition': 'vendor_dlkm', 'destination': dest})
@@ -161,20 +223,18 @@ class RecoveryInitTests(unittest.TestCase):
         self.assertIn('$(LOCAL_PATH)/rootdir/etc/charger_fw_fstab.qti:'
                       '$(TARGET_COPY_OUT_RECOVERY)/root/vendor/etc/charger_fstab.qti', self.files['device.mk'])
 
-    def test_requests_coordinates_only_in_recovery_vendor_boot_action(self):
+    def test_no_second_coordinate_owner_in_recovery_init(self):
         convert_recovery(self.files, self.names + list(TOUCH_MODULES))
         self.assertNotIn('enable_touch_raw', self.files[RECOVERY_RC])
-        self.assertEqual([line for line in self.files[TOUCH_RC].splitlines() if not line.startswith('#')],
-                         ['on boot', f'    wait {TOUCH_NODE} 2', f'    write {TOUCH_NODE} 0'])
-        self.assertIn('$(TARGET_COPY_OUT_RECOVERY)/root/vendor/etc/init/' + Path(TOUCH_RC).name,
-                      self.files['device.mk'])
+        self.assertNotIn(TOUCH_RC, self.files)
+        self.assertNotIn(Path(TOUCH_RC).name, self.files['device.mk'])
         self.assertNotIn('$(TARGET_COPY_OUT_VENDOR)/', self.files['device.mk'])
 
     def test_rejects_partial_touch_or_existing_coordinate_owner(self):
         for extra in (TOUCH_MODULES[:1], TOUCH_MODULES[1:], TOUCH_MODULES[::-1]):
             with self.assertRaisesRegex(ValueError, 'touch modules'):
                 convert_recovery(self.files.copy(), self.names + list(extra))
-        for path in (TOUCH_NODE, '/sys/class/touch/touch_dev/enable_touch_raw'):
+        for path in ('/sys/devices/virtual/touch/touch_dev/enable_touch_raw', '/sys/class/touch/touch_dev/enable_touch_raw'):
             files = self.files.copy()
             files[RECOVERY_RC] += f'    write {path} 1\n'
             with self.assertRaisesRegex(ValueError, 'existing recovery touch'):

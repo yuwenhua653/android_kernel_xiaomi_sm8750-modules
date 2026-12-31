@@ -37,7 +37,17 @@ typedef time_t time64_t;
 #define DEFINE_RAW_SPINLOCK(name) int name
 #define mutex_lock(x) assert(!(*(x))++)
 #define mutex_unlock(x) assert((*(x))-- == 1)
-#define raw_spin_lock_irqsave(x,f) do { (f) = 0; mutex_lock(x); } while (0)
+static void (*before_runtime_lock)(void);
+static void take_runtime_lock(int *lock)
+{
+	void (*callback)(void) = before_runtime_lock;
+
+	before_runtime_lock = NULL;
+	if (callback)
+		callback();
+	mutex_lock(lock);
+}
+#define raw_spin_lock_irqsave(x,f) do { (f) = 0; take_runtime_lock(x); } while (0)
 #define raw_spin_unlock_irqrestore(x,f) do { (void)(f); mutex_unlock(x); } while (0)
 #define kernel_param_lock(x) ((void)0)
 #define kernel_param_unlock(x) ((void)0)
@@ -45,6 +55,8 @@ typedef time_t time64_t;
 #define spin_unlock(x) mutex_unlock(x)
 #define READ_ONCE(x) (x)
 #define WRITE_ONCE(x,y) ((x) = (y))
+#define smp_load_acquire(p) __atomic_load_n(p, __ATOMIC_ACQUIRE)
+#define smp_store_release(p, v) __atomic_store_n(p, v, __ATOMIC_RELEASE)
 #define atomic64_read(x) (*(x))
 #define atomic64_inc(x) (++*(x))
 #define sysfs_emit(buf,...) snprintf(buf,4096,__VA_ARGS__)
@@ -362,6 +374,50 @@ static void emit_frame(unsigned int ms, unsigned int busy)
 	assert(!frame_end("1", NULL));
 }
 
+/* Run these while the old sample is between its UID check and lock acquisition. */
+static void restart_window(void)
+{
+	assert(!set_uid("10123", NULL));
+	assert(!frame_end("1", NULL) && !frame_count);
+}
+
+static void switch_back(void)
+{
+	assert(!set_uid("10124", NULL));
+	restart_window();
+}
+
+static void epoch_case(void)
+{
+	void (*const reset[])(void) = { restart_window, switch_back };
+	unsigned int i;
+
+	start_tracking();
+	assert(!frames_init());
+	allow_boost();
+	assert(!frame_control_set(frame_boost_enable, "1"));
+	/* Exercise the full 64-bit epoch even on the normal accounting path. */
+	runtime_data.generation = (1ULL << 32) + 2;
+	for (i = 0; i < ARRAY_SIZE(reset); i++) {
+		u64 old = runtime_data.generation;
+
+		before_runtime_lock = reset[i];
+		account_runtime(NULL, current, 19 * NSEC_PER_MSEC, 0);
+		assert(!before_runtime_lock && runtime_data.generation == old + i + 1);
+		assert(!runtime_data.cpu_ns[7] && last_boundary.generation == runtime_data.generation);
+		emit_frame(20, 1);
+		assert(frame_count == 1 && history[0].late && !history[0].requested);
+		assert(history[0].sample.runtime_ns == NSEC_PER_MSEC);
+		assert(history[0].sample.peak_permille == 50 && !votes);
+	}
+	/* A real busy frame in the current window must still reach metis. */
+	emit_frame(20, 19);
+	assert(history[1].requested && !history[1].result && votes == 1);
+	frames_exit();
+	metis_exit();
+	tracking_exit();
+}
+
 static void frame_case(void)
 {
 	char buf[4096];
@@ -593,6 +649,7 @@ int main(int argc, char **argv)
 	assert(argc == 2);
 #define RUN(name) if (!strcmp(argv[1], #name)) name##_case(); else
 	RUN(uid)
+	RUN(epoch)
 	RUN(load)
 	RUN(frame)
 	RUN(qos)

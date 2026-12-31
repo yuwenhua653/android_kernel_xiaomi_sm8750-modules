@@ -303,19 +303,29 @@ CREATE_ATTR(abnormal_event, {
 	});
 
 CREATE_ATTR(enable_touch_raw, {
-		return snprintf(buf, PAGE_SIZE, "%d\n", is_enable_touchraw);
+		xiaomi_touch_driver_param_t *param = get_xiaomi_touch_driver_param(0);
+
+		if (!param)
+			return -EAGAIN;
+		if (!param->hardware_operation.enable_touch_raw)
+			return sysfs_emit(buf, "0\n");
+		return sysfs_emit(buf, "%d\n", READ_ONCE(is_enable_touchraw));
 	},
 	{
-		xiaomi_touch_driver_param_t *xiaomi_touch_driver_param = get_xiaomi_touch_driver_param(0);
+		xiaomi_touch_driver_param_t *param = get_xiaomi_touch_driver_param(0);
 		int input;
+		int ret;
 
-		if (sscanf(buf, "%d", &input) < 0)
+		if (kstrtoint(buf, 10, &input) || (input != 0 && input != 1))
 			return -EINVAL;
-		LOG_ERROR("enable touch raw %d", input);
-		if (xiaomi_touch_driver_param && xiaomi_touch_driver_param->hardware_operation.enable_touch_raw)
-			xiaomi_touch_driver_param->hardware_operation.enable_touch_raw(input);
-
-		is_enable_touchraw = input;
+		if (!param)
+			return -EAGAIN;
+		if (!param->hardware_operation.enable_touch_raw)
+			return -EOPNOTSUPP;
+		ret = param->hardware_operation.enable_touch_raw(input);
+		if (ret)
+			return ret < 0 ? ret : -EIO;
+		WRITE_ONCE(is_enable_touchraw, input);
 		return count;
 	});
 

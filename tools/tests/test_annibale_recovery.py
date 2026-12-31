@@ -51,6 +51,19 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(name=n), self.assertRaises(ValueError):
                 recovery.selection(test, False)
 
+    def test_battery_readout_without_clients_that_wait_for_absent_voters(self):
+        retained = {'mca_business_charger_comp', 'mca_business_battery_comp', 'mca_strategy_fg_comp',
+                    'bq27z561', 'mca_connector_antiburn', 'mca_ibat_ocp_monitor', 'mca_vbat_ovp_monitor', 'bcl_soc'}
+        waiting = {'mca_buckchg_jeita', 'mca_charger_thermal', 'mca_strategy_quickchg',
+                   'mca_strategy_buckchg', 'mca_quick_wireless', 'mca_basic_wireless', 'sc8581'}
+        self.assertTrue(waiting <= recovery.DEFERRED)
+        test = plan(['early'], [*recovery.BASE, *waiting], [])
+        _, _, report = recovery.selection(test, False)
+        self.assertTrue(retained <= set(report['added']))
+        self.assertFalse(waiting.intersection(report['added']))
+        self.assertTrue(waiting <= set(test['partitions']['vendor_dlkm']))
+        self.assertFalse(report['charging_qualified'])
+
     def test_usb_firmware_input_and_storage_config(self):
         flags = recovery.BUILTIN + ('SPI', 'SPI_MASTER', 'INPUT_TOUCHSCREEN')
         config = '\n'.join('CONFIG_' + n + '=y' for n in flags)
@@ -75,7 +88,9 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(result['built_not_staged'], ['d'])
         self.assertEqual(result['no_same_name_build'], ['c'])
 
-    def test_copies_indexes_and_touch_opt_in(self):
+    @patch('annibale_recovery_handoff.module_info')
+    def test_copies_indexes_and_touch_opt_in(self, module_info):
+        module_info.return_value = ({'name': ['goodix_core'], 'parmtype': ['recovery_coords:bool']}, {})
         test = plan(['early'], [*recovery.BASE, *recovery.TOUCH, 'unused'], [])
         for touch in (False, True):
             with self.subTest(touch=touch), tempfile.TemporaryDirectory() as tmp:
@@ -91,6 +106,10 @@ class RecoveryTests(unittest.TestCase):
                 copies, record = recovery.install(root, test, touch)
                 report['recovery'] = record
                 self.assertEqual(record['touch'], touch)
+                options = disk / 'modules.options'
+                self.assertEqual(options.exists(), touch)
+                if touch:
+                    self.assertEqual(options.read_text(), 'options goodix_core recovery_coords=1\n')
                 self.assertEqual(record['module_count'], len(copies) + 1)
                 self.assertNotIn('unused', record['added'])
                 self.assertEqual('goodix_core' in record['added'], touch)

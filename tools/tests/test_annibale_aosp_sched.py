@@ -35,6 +35,9 @@ class SchedulingTests(unittest.TestCase):
     def test_uid_accounting_epoch_and_unwind(self):
         self.run_case('uid')
 
+    def test_inflight_uid_reselection_cannot_boost_next_window(self):
+        self.run_case('epoch')
+
     def test_window_limits_and_accounting_wrap(self):
         self.run_case('load')
 
