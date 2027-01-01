@@ -20,6 +20,8 @@ TOUCH_MODULES = ('xiaomi_touch.ko', 'goodix_core.ko')
 # The early index is shared. Only the recovery list requests goodix_core.
 # The normal loader searches the vendor_dlkm index with its own options.
 TOUCH_OPTIONS = 'options goodix_core recovery_coords=1\n'
+CHARGER_MODULE = 'mca_business_charger_comp'
+NO_BUCK_OPTIONS = f'options {CHARGER_MODULE} recovery_no_buck=1\n'
 TOUCH_RC = 'rootdir/etc/init.annibale-recovery-touch.rc'
 
 
@@ -29,18 +31,40 @@ def recovery_touch(names):
     return bool(selected)
 
 
-def check_touch_options(stage, touch):
+def recovery_options(stage, names):
+    """Limit the optional MCA polling change to a recovery-only copy.
+
+    Older verified builds (through R78) have no such module parameter.
+    Never pass unknown options to them. Never request it with a buck provider.
+    """
+    result = TOUCH_OPTIONS if recovery_touch(names) else ''
+    if CHARGER_MODULE in {module_name(Path(n).stem) for n in names}:
+        require(CHARGER_MODULE + '.ko' in names, 'unexpected recovery charger filename')
+        info, _ = module_info(stage / RAMDISK / (CHARGER_MODULE + '.ko'))
+        require(info.get('name') == [CHARGER_MODULE], 'wrong recovery charger provider')
+        params = [p for p in info.get('parmtype', ()) if p.partition(':')[0] == 'recovery_no_buck']
+        if params:
+            require(params == ['recovery_no_buck:bool'], 'invalid recovery_no_buck parameter')
+            require('mca_strategy_buckchg' not in {module_name(Path(n).stem) for n in names},
+                    'recovery_no_buck conflicts with buck strategy')
+            result += NO_BUCK_OPTIONS
+    return result
+
+
+def check_recovery_options(stage, names):
     root = stage / RAMDISK
     options = root / 'modules.options'
-    if touch:
+    expected = recovery_options(stage, names)
+    if expected:
         require(not options.is_symlink() and options.is_file() and
-                options.read_bytes() == TOUCH_OPTIONS.encode(), 'missing or conflicting recovery touch options')
+                options.read_bytes() == expected.encode(), 'missing or conflicting recovery touch options or MCA options')
+    else:
+        require(not options.is_symlink() and not options.exists(), 'unexpected ramdisk options')
+    if recovery_touch(names):
         info, _ = module_info(root / 'goodix_core.ko')
         params = [s for s in info.get('parmtype', ()) if s.partition(':')[0] == 'recovery_coords']
         require(info.get('name') == ['goodix_core'] and params == ['recovery_coords:bool'],
                 'Goodix module lacks the recovery coordinate parameter')
-    else:
-        require(not options.is_symlink() and not options.exists(), 'unexpected ramdisk options')
     for part in ('vendor_dlkm', 'system_dlkm'):
         late = stage / part / 'lib/modules/modules.options'
         require(not late.is_symlink(), 'linked late module options')
@@ -49,17 +73,24 @@ def check_touch_options(stage, touch):
                 words = line.partition('#')[0].split()
                 if len(words) >= 2:
                     # Match libmodprobe's CanonicalizeModulePath, including full paths.
-                    require(Path(words[1]).name.removesuffix('.ko').replace('-', '_') != 'goodix_core',
-                            'Goodix options conflict with normal loading')
+                    name = module_name(Path(words[1]).name.removesuffix('.ko'))
+                    require(name != 'goodix_core', 'Goodix options conflict with normal loading')
+                    # This module exposes only the recovery flag. The kernel also
+                    # accepts quoted arguments and hyphenated parameter names.
+                    require(name != CHARGER_MODULE, 'MCA recovery options conflict with normal loading')
 
 
 def recovery_modules(stage, entries, *, validation=None):
     """Return original basenames in first-stage recovery order, or () for normal only."""
     root = stage / RAMDISK
+    # This handoff generates no charger list. The product's separate Make
+    # variables may request only normal first-stage modules.
+    charger = root / 'modules.load.charger'
+    require(not charger.is_symlink() and not charger.exists(), 'unowned charger list in staged ramdisk')
     load = root / 'modules.load.recovery'
     if not load.exists() and not load.is_symlink():
         require(validation is None or 'recovery' not in validation, 'validated recovery module list missing')
-        check_touch_options(stage, False)
+        check_recovery_options(stage, ())
         return ()
     normal = root / 'modules.load'
     require(all(p.is_file() and not p.is_symlink() for p in (normal, load)),
@@ -86,6 +117,7 @@ def recovery_modules(stage, entries, *, validation=None):
     require(all(owners[n]['partition'] == 'vendor_dlkm' for n in names[len(early):]),
             'recovery copies must come from vendor_dlkm')
     require(not recovery_touch(early), 'recovery touch must not change normal first-stage loading')
+    require(CHARGER_MODULE + '.ko' not in early, 'recovery charger must not change normal first-stage loading')
     touch = recovery_touch(names)
     if validation is not None:
         report = validation.get('recovery')
@@ -103,7 +135,7 @@ def recovery_modules(stage, entries, *, validation=None):
             expected = digest(source)
             require(expected == entry.get('installed_sha256', expected) and
                     (source == copy or digest(copy) == expected), 'different recovery module: ' + name)
-    check_touch_options(stage, touch)
+    check_recovery_options(stage, names)
     return names
 
 

@@ -155,22 +155,100 @@ class ReadOnlyCapture(unittest.TestCase):
         self.assertEqual(result['pump_model'], 'unknown')
         self.assertFalse(result['amplifier_hardware_verified'])
 
+    def test_pump_identity_requires_an_exact_successful_driver_read(self):
+        for model in ('SC8585', 'SY6541'):
+            self.assertEqual(capture.pump_identity('ok', model), {
+                'pump_model': model, 'pump_model_status': 'identified_in_driver',
+                'charging_qualified': False})
+        for value in ('unknown', 'read_error', 'conflicting'):
+            self.assertEqual(capture.pump_identity('ok', value), {
+                'pump_model': 'unknown', 'pump_model_status': value, 'charging_qualified': False})
+        for status, value in [('timeout', 'SY6541'), ('error', 'SC8585'), ('ok', ''),
+                              ('ok', 'SC8585\nSY6541'), ('ok', 'sy6541'), ('ok', 'SC8581'),
+                              ('ok', 'sc8585_master'), ('ok', '0x85'), ('ok', 'SY6541\0')]:
+            with self.subTest(status=status, value=value):
+                self.assertEqual(capture.pump_identity(status, value), {
+                    'pump_model': 'unknown', 'pump_model_status': 'unknown',
+                    'charging_qualified': False})
+
+    def test_cached_master_model_does_not_require_a_binding_or_reveal_raw_text(self):
+        driver = '/sys/bus/i2c/drivers/sc8581_charger_pump'
+        for links, status, value, model, state in (
+                ('4-006e', 'ok', 'SC8585', 'SC8585', 'identified_in_driver'),
+                ('', 'ok', 'SY6541', 'SY6541', 'identified_in_driver'),
+                ('4-006e', 'ok', 'read_error', 'unknown', 'read_error'),
+                ('4-006e', 'ok', 'conflicting', 'unknown', 'conflicting'),
+                ('4-006e', 'ok', 'Private SY6541', 'unknown', 'unknown'),
+                ('4-006e', 'error', 'SC8585', 'unknown', 'unknown'),
+                ('4-006e', 'error', '', 'unknown', 'unknown')):
+            calls = []
+            def fake(argv):
+                calls.append(argv[4:])
+                if argv[-1] == driver + '/master_model':
+                    return {'status': status, 'stdout': value, 'stderr': 'Private'}
+                fields = {'ro.product.device': 'annibale', driver: links,
+                          '/sys/bus/i2c/drivers/sipa': '7-006e\n7-006c'}
+                return {'status': 'ok', 'stdout': fields.get(argv[-1], ''), 'stderr': ''}
+
+            with self.subTest(value=value, status=status), patch.object(capture, 'execute', fake):
+                report = capture.capture('adb', 'TEST_SERIAL')
+                self.assertEqual([cmd for cmd in calls if cmd[0] == 'cat' and '/i2c/' in cmd[-1]],
+                                 [['cat', driver + '/master_model']])
+                self.assertEqual(report['queries']['master_model'], {'status': status, 'stderr': ''})
+                self.assertNotIn('Private', json.dumps(report))
+                result = report['assessment']['driver_bindings']
+                self.assertIs(result['pump_driver_bound_at_006e'], bool(links))
+                self.assertEqual(result['pump_model'], model)
+                self.assertEqual(result['pump_model_status'], state)
+                self.assertFalse(result['charging_qualified'])
+                self.assertFalse(report['assessment']['flash_ready'])
+
     def test_recovery_option_in_android_or_charger_is_flagged(self):
-        for phase, props in [('android_boot_completed', {'sys.boot_completed': '1'}),
+        for phase, props in [('android_starting', {'init.svc.zygote': 'running'}),
+                             ('android_boot_completed', {'sys.boot_completed': '1'}),
                              ('charger', {'ro.bootmode': 'charger'}),
                              ('recovery', {'ro.bootmode': 'recovery'}),
+                             ('fastbootd', {'init.svc.fastbootd': 'running'}),
+                             ('conflicting', {'ro.bootmode': 'charger', 'sys.boot_completed': '1'}),
                              ('unknown', {})]:
-            for value in ('Y', 'N', ''):
+            for coords, no_buck in [('Y', 'N'), ('N', 'Y'), ('', ''), ('Y', 'Private')]:
                 def fake(argv):
                     fields = {'ro.product.device': 'annibale', **props,
-                              '/sys/module/goodix_core/parameters/recovery_coords': value}
+                              '/sys/module/goodix_core/parameters/recovery_coords': coords,
+                              '/sys/module/mca_business_charger_comp/parameters/recovery_no_buck': no_buck}
                     return {'status': 'ok', 'stdout': fields.get(argv[-1], ''), 'stderr': ''}
                 with patch.object(capture, 'execute', fake):
-                    result = capture.capture('adb', 'TEST_SERIAL')['assessment']
+                    report = capture.capture('adb', 'TEST_SERIAL')
+                self.assertNotIn('Private', json.dumps(report))
+                result = report['assessment']
                 self.assertEqual(result['boot_phase'], phase)
-                expected = None if phase in ('recovery', 'unknown') or not value else value == 'Y'
-                self.assertIs(result['touch']['unexpected_recovery_coords'], expected)
+                for group, name, raw in [('touch', 'recovery_coords', coords),
+                                         ('charger', 'recovery_no_buck', no_buck)]:
+                    expected = {'Y': True, 'N': False}.get(raw)
+                    self.assertIs(result[group][name], expected)
+                    if phase in ('recovery', 'fastbootd', 'unknown', 'conflicting'):
+                        expected = None
+                    self.assertIs(result[group]['unexpected_' + name], expected)
                 self.assertFalse(result['flash_ready'])
+
+    def test_r78_missing_no_buck_is_unknown_even_with_charger_module_loaded(self):
+        def fake(argv):
+            if argv[-1] == '/sys/module/mca_business_charger_comp/parameters/recovery_no_buck':
+                return {'status': 'error', 'returncode': 1, 'stdout': '', 'stderr': 'No such file'}
+            fields = {'ro.product.device': 'annibale', 'sys.boot_completed': '1',
+                      '/proc/modules': 'mca_business_charger_comp 123 0 - Live 0xff',
+                      '/sys/module/goodix_core/parameters/recovery_coords': 'N'}
+            return {'status': 'ok', 'stdout': fields.get(argv[-1], ''), 'stderr': ''}
+        with patch.object(capture, 'execute', fake):
+            report = capture.capture('adb', 'TEST_SERIAL')
+        self.assertEqual(report['queries']['recovery_no_buck'],
+                         {'status': 'error', 'returncode': 1, 'stderr': ''})
+        result = report['assessment']
+        self.assertTrue(result['charger']['mca_business_charger_comp_listed'])
+        self.assertIsNone(result['charger']['recovery_no_buck'])
+        self.assertIsNone(result['charger']['unexpected_recovery_no_buck'])
+        self.assertIs(result['touch']['unexpected_recovery_coords'], False)
+        self.assertFalse(result['flash_ready'])
 
     def test_recovery_probe_never_implies_input_success_or_exposes_private_output(self):
         def fake(argv):
@@ -179,6 +257,7 @@ class ReadOnlyCapture(unittest.TestCase):
                 'ro.product.device': 'annibale',
                 '/sys/class/input/input*/name': 'goodix_ts\nGoodix Private keyboard\nfts-Private',
                 '/sys/module/goodix_core/parameters/recovery_coords': 'Y',
+                '/sys/module/mca_business_charger_comp/parameters/recovery_no_buck': 'Y',
                 '/proc/modules': 'goodix_core 123 0 - Live 0xff\nxiaomi_touch 456 0 - Loading 0xfe',
                 '/proc/mounts': 'dev /data f2fs rw 0 0',
                 '/sys/bus/i2c/drivers/sipa': '3-006c\n3-006e\nPrivate',
@@ -200,6 +279,9 @@ class ReadOnlyCapture(unittest.TestCase):
             for field in ('goodix_core_listed', 'goodix_ts_name_seen', 'recovery_coords'):
                 self.assertIs(result['touch'][field], None if failed else True)
             self.assertFalse(result['touch']['coordinate_events_verified'])
+            self.assertIs(result['charger']['mca_business_charger_comp_listed'], None if failed else False)
+            self.assertIs(result['charger']['recovery_no_buck'], None if failed else True)
+            self.assertIsNone(result['charger']['unexpected_recovery_no_buck'])
 
     def test_mount_filter_and_mifs_gate(self):
         rows = capture.filtered_mounts('/dev/a /data mifs rw,x 0 0\n'
@@ -254,7 +336,8 @@ class ReadOnlyCapture(unittest.TestCase):
                           ('tfa98xx', 'sipa', 'sc8581_charger_pump')})
         self.assertEqual([c[-1] for c in calls if c[4] == 'cat' and '/parameters/' in c[-1]],
                          ['/sys/module/module/parameters/sig_enforce',
-                          '/sys/module/goodix_core/parameters/recovery_coords'])
+                          '/sys/module/goodix_core/parameters/recovery_coords',
+                          '/sys/module/mca_business_charger_comp/parameters/recovery_no_buck'])
 
 
 if __name__ == '__main__':

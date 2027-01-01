@@ -132,7 +132,13 @@ def main():
     }
     (out / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
     run(["bash", kernel / "scripts/xiaomi/compile-annibale-board.sh", "oss-power"], env=env)
+    import qualify_annibale_mitee as mitee
+    trusted = toolchain(toolroot, {
+        "name": "mitee-source", "revision": mitee.REVISION,
+        "repo": mitee.REPOSITORY, "subdir": mitee.SUBDIR,
+    })
     run(["python3", "-B", modules / "tools/build_annibale_modules.py",
+         "--mitee-source", trusted,
          "--kernel", kernel, "--kernel-out", out / "kernel",
          "--clang-bin", paths["clang"] / "bin",
          "--kernel-tools-bin", paths["kernel-tools"] / "bin",
@@ -147,20 +153,12 @@ def main():
         raise ValueError("module qualification did not pass")
     report = json.loads((stage / "verification.json").read_text())
     verify_oss_profile(out / "kernel", report)
-    # Build the reviewed trusted-environment source in a separate temporary
-    # directory. Package only the resulting report, never the candidate ELF.
-    from qualify_annibale_mitee import REVISION
-    trusted = toolchain(toolroot, {
-        "name": "mitee-probe", "revision": REVISION,
-        "repo": "https://github.com/klarnet2009/dada-closed-modules.git",
-        "subdir": "ported/mitee_dlkm",
-    })
-    probe_env = dict(env)
-    probe_env["PATH"] = os.pathsep.join([env["KERNEL_TOOLS_BIN"], env["CLANG_BIN"], env["PATH"]])
+    # Verify the exact binary that will be archived and counted.
     probe_report = out / "mitee-abi.json"
-    run(["python3", "-B", modules / "tools/qualify_annibale_mitee.py",
-         "--kernel", kernel, "--kernel-out", out / "kernel", "--source", trusted,
-         "--pinned-pairs", "--report", probe_report, "--jobs", str(args.jobs)], env=probe_env)
+    joint = mitee.verify_joint(stage, report)
+    if joint != build.get("mitee_abi"):
+        raise ValueError("joint MiTEE ABI metadata mismatch")
+    probe_report.write_text(json.dumps(joint, sort_keys=True, indent=2) + "\n")
     stock = json.loads((modules / "configs/annibale-os406-stock-module-names.json").read_text())
     from annibale_vendor_coverage import REFERENCE
     inventory = json.loads((modules / "configs" / REFERENCE).read_text())
@@ -171,8 +169,8 @@ def main():
           f"{len(vendor['aosp_only_missing'])} AOSP reference only.", flush=True)
     coverage_path = out / "source-coverage.json"
     coverage_path.write_text(json.dumps(stock_coverage, indent=2) + "\n")
-    if not stock_coverage["stock_unique_names"] or stock_coverage["invalid_source_files"]:
-        raise ValueError("empty stock inventory or changed source ELF; see source-coverage.json")
+    if not stock_coverage["all_references_matched"] or "mitee_dlkm" not in stock_coverage["same_name_covered"]:
+        raise ValueError("incomplete module coverage; see source-coverage.json")
     matched = len(stock_coverage["same_name_covered"])
     total = stock_coverage["stock_unique_names"]
     print(f"Stock module name matches: {matched}/{total} ({total - matched} missing)", flush=True)
@@ -212,6 +210,7 @@ def main():
         archive.writestr("SHA256SUMS.json", json.dumps(hashes, indent=2) + "\n")
         archive.writestr("NOT-FLASHABLE.txt",
             "Source qualification only. No boot/vendor_boot/DTBO/DLKM images are assembled.\n"
+            "MiTEE is a build-only candidate. Do not load it on hardware.\n"
             "Do not install these source modules over retained-OEM HyperOS modules.\n")
     print("PASS:", target, "sha256", digest(target), flush=True)
 

@@ -67,6 +67,31 @@ def inspect_charger(tree, cells):
     return devices
 
 
+def inspect_vbat_monitor(tree, cells):
+    """The wired-only monitor must match the final, enabled board topology."""
+    nodes = tree.nodes
+    matches = {}
+    for compat in ('mca,business_charger', 'mca,vbat_ovp_monitor', 'xiaomi,strategy_fg',
+                   'mca,platform_wireless', 'mca,basic_wireless', 'mca,quick_wireless'):
+        paths = [p for p, n in nodes.items() if compat.encode() in
+                 n.get('compatible', b'').split(b'\0') and enabled(nodes, p)]
+        if compat.endswith('_wireless'):
+            require(not paths, f'{compat}: unexpected wireless provider')
+            continue
+        require(len(paths) == 1, f'{compat}: expected one enabled node')
+        matches[compat] = paths[0]
+    charger = matches['mca,business_charger']
+    monitor = matches['mca,vbat_ovp_monitor']
+    require(charger != monitor and charger.rsplit('/', 1)[0] == monitor.rsplit('/', 1)[0],
+            'VBAT monitor and charger must be siblings')
+    for path, prop in ((charger, 'support-wls'), (monitor, 'fg_type'),
+                       (matches['xiaomi,strategy_fg'], 'fg_type')):
+        raw = nodes[path].get(prop, b'')
+        require(len(raw) == 4 and cells(raw) == [0],
+                f'{path}: missing or unexpected {prop}')
+    return matches
+
+
 def inspect(tree, cells):
     nodes = tree.nodes
     ph = {cells(p['phandle'])[0]: n for n, p in nodes.items() if 'phandle' in p}
@@ -264,6 +289,7 @@ def main():
                 tree = Fdt(data)
                 result = inspect(tree, cells)
                 result['charging_devices'] = inspect_charger(tree, cells)
+                result['wired_vbat_monitor'] = inspect_vbat_monitor(tree, cells)
                 result['restart_wifi'] = inspect_board(tree.nodes, enabled)
                 result['restart_wifi_rejections'] = reject_mutations(tree.nodes, enabled)
                 result['board_services'] = inspect_board_services(tree, cells)

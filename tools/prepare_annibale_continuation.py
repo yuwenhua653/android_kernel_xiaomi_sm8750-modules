@@ -91,7 +91,9 @@ def verify_handoff(handoff):
                     'early_init_insmods_replaced': list(RECOVERY_AUDIO), 'charger_fstab_sha256': CHARGER_SHA256,
                     'charging_qualified': False, 'recovery_image_built': False}
         if recovery_touch(recovery):
-            expected.update(touch=True, ramdisk_options_sha256=digest(early/'modules.options'))
+            expected['touch'] = True
+        if (early/'modules.options').is_file():
+            expected['ramdisk_options_sha256'] = digest(early/'modules.options')
         require(report['recovery'] == expected, 'recovery handoff metadata differs')
     # The same vendor_boot directory serves both boot modes. Regenerate the
     # actual product fragment from the normal owners, never the .ko glob.

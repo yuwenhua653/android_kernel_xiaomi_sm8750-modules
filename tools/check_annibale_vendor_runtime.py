@@ -304,7 +304,9 @@ def check_module_actions(files, inventory):
                     if directory in directories and module['partition'] != directories[directory]:
                         issue('module_partition_mismatch', module=name, packaged=module['partition'])
                     for param in params:
-                        if name == 'goodix_core' and param.replace('-', '_') == 'recovery_coords':
+                        if (name, param.replace('-', '_')) in {
+                                ('goodix_core', 'recovery_coords'),
+                                ('mca_business_charger_comp', 'recovery_no_buck')}:
                             issue('recovery_option_outside_first_stage', module=name, parameter=param)
                             continue
                         if param not in module['parameters']:

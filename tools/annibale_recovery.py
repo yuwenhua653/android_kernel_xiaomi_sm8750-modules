@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 
 from annibale_ramdisk import require
-from annibale_recovery_handoff import RAMDISK, RECOVERY_AUDIO, TOUCH_OPTIONS, recovery_modules
+from annibale_recovery_handoff import RAMDISK, RECOVERY_AUDIO, recovery_modules, recovery_options
 from plan_annibale_modules import PARTITIONS, module_name, softdeps
 from prepare_annibale_oss_policy import PROFILE
 
@@ -129,9 +129,10 @@ def install(root, plan, touch):
         target = root / e['destination']
         require(not target.exists() and not target.is_symlink(), 'duplicate recovery destination')
         shutil.copyfile(root / 'vendor_dlkm/lib/modules' / target.name, target)
-    if touch:
+    options = recovery_options(root, data.decode('ascii').splitlines())
+    if options:
         with (root / RAMDISK / 'modules.options').open('xb') as out:
-            out.write(TOUCH_OPTIONS.encode())
+            out.write(options.encode())
     (root / RAMDISK / 'modules.load.recovery').write_bytes(data)
     return copies, record
 
@@ -191,6 +192,9 @@ def validate(root, report, plan=None):
         require(record == expected, 'recovery closure differs from verified plan')
     entries = [dict(e, partition=e['destination'].split('/')[0]) for e in report['modules']]
     names = recovery_modules(root, entries, validation=report)
+    if 'partitions' in report:
+        require(report['partitions']['vendor_boot'].get('module_options', []) ==
+                recovery_options(root, names).splitlines(), 'ramdisk options metadata mismatch')
     normal = sum(e['partition'] == 'vendor_boot' for e in entries)
     require(record['added'] == [module_name(n[:-3]) for n in names[normal:]] and
             record['boot_verified'] is False and record['charging_qualified'] is False and

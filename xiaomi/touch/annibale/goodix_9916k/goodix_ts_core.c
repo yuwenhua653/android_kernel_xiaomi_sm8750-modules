@@ -1696,8 +1696,14 @@ static int goodix_ts_request_handle(struct goodix_ts_core *cd,
 			goodix_ts_release_connects(cd);
 			if (!ret)
 				ret = goodix_recovery_coordinates(cd);
-			if (ret)
+			if (ret) {
 				hw_ops->irq_enable(cd, false);
+				/* Never drain our own threaded IRQ. If no periodic ESD
+				 * check is pending, request one deferred restore.
+				 */
+				if (atomic_read(&cd->ts_esd.esd_on))
+					schedule_delayed_work(&cd->ts_esd.esd_work, 3 * HZ);
+			}
 		}
 	} else
 		ts_info("can not handle request type 0x%x",
@@ -2245,6 +2251,17 @@ static void goodix_recovery_quiesce(struct goodix_ts_core *cd)
 	goodix_ts_release_connects(cd);
 }
 
+static void goodix_recovery_park(struct goodix_ts_core *cd)
+{
+	goodix_ts_esd_off(cd);
+	goodix_recovery_quiesce(cd);
+	/* A reset IRQ may have observed esd_on before shutdown and queued a
+	 * restore after esd_off cancelled the previous work. IRQs are now drained.
+	 */
+	if (cd->ts_esd.ts_core)
+		cancel_delayed_work_sync(&cd->ts_esd.esd_work);
+}
+
 static int goodix_recovery_restore(struct goodix_ts_core *cd, bool cycle_power)
 {
 	int ret;
@@ -2289,22 +2306,23 @@ static void goodix_ts_esd_work(struct work_struct *work)
 	}
 #endif // TOUCH_TRUSTED_SUPPORT
 
-	if (ts_esd->irq_status)
+	if (ts_esd->irq_status && (!recovery_coords || atomic_read(&cd->irq_enabled)))
 		goto exit;
 
 	if (!atomic_read(&ts_esd->esd_on))
 		return;
 
-	if (!hw_ops->esd_check)
-		return;
-
 	if (recovery_coords) {
-		if (!atomic_read(&cd->irq_enabled) || hw_ops->esd_check(cd)) {
+		if (!atomic_read(&cd->irq_enabled) ||
+		    (hw_ops->esd_check && cd->ic_info.misc.esd_addr && hw_ops->esd_check(cd))) {
 			goodix_recovery_quiesce(cd);
 			goodix_recovery_restore(cd, true);
 		}
 		goto exit;
 	}
+
+	if (!hw_ops->esd_check)
+		return;
 
 	ret = hw_ops->esd_check(cd);
 	if (ret) {
@@ -2315,7 +2333,8 @@ static void goodix_ts_esd_work(struct work_struct *work)
 
 exit:
 	ts_esd->irq_status = false;
-	if (atomic_read(&ts_esd->esd_on))
+	if (atomic_read(&ts_esd->esd_on) &&
+	    (!recovery_coords || (hw_ops->esd_check && cd->ic_info.misc.esd_addr)))
 		schedule_delayed_work(&ts_esd->esd_work, 3 * HZ);
 }
 
@@ -2327,13 +2346,19 @@ void goodix_ts_esd_on(struct goodix_ts_core *cd)
 	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
 	struct goodix_ts_esd *ts_esd = &cd->ts_esd;
 
-	if (!misc->esd_addr)
+	if (!recovery_coords && !misc->esd_addr)
 		return;
 
 	if (atomic_read(&ts_esd->esd_on))
 		return;
 
 	atomic_set(&ts_esd->esd_on, 1);
+	/* No ESD register means no polling. An IRQ reset failure may still
+	 * need a one-shot restore, including during initial IRQ enable.
+	 */
+	if (recovery_coords && (!misc->esd_addr || !cd->hw_ops->esd_check) &&
+	    atomic_read(&cd->irq_enabled))
+		return;
 	if (!schedule_delayed_work(&ts_esd->esd_work, 3 * HZ)) {
 		ts_info("esd work already in workqueue");
 	}
@@ -2398,7 +2423,7 @@ int goodix_ts_esd_init(struct goodix_ts_core *cd)
 	struct goodix_ic_info_misc *misc = &cd->ic_info.misc;
 	struct goodix_ts_esd *ts_esd = &cd->ts_esd;
 
-	if (!cd->hw_ops->esd_check || !misc->esd_addr) {
+	if (!recovery_coords && (!cd->hw_ops->esd_check || !misc->esd_addr)) {
 		ts_info("missing key info for esd check");
 		return 0;
 	}
@@ -4483,8 +4508,7 @@ static int goodix_recovery_display(bool resume, u8 gesture_type)
 			}
 		}
 	} else if (!atomic_read(&cd->suspended)) {
-		goodix_ts_esd_off(cd);
-		goodix_recovery_quiesce(cd);
+		goodix_recovery_park(cd);
 		atomic_set(&cd->suspended, 1);
 		ret = cd->hw_ops->suspend(cd);
 	}
@@ -4558,10 +4582,9 @@ static void goodix_recovery_stop(struct goodix_ts_core *cd)
 	struct goodix_ts_esd *esd = &cd->ts_esd;
 
 	xiaomi_unregister_panel_notifier(cd->bus->dev, TOUCH_ID);
-	goodix_ts_esd_off(cd);
+	goodix_recovery_park(cd);
 	if (esd->ts_core)
 		goodix_ts_unregister_notifier(&esd->esd_notifier);
-	goodix_recovery_quiesce(cd);
 	unregister_touch_panel(TOUCH_ID);
 	goodix_ts_pen_dev_remove(cd);
 	goodix_ts_input_dev_remove(cd);

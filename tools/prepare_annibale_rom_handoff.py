@@ -195,10 +195,11 @@ PRODUCT_BUILD_INIT_BOOT_IMAGE := true
             'charger_fstab_sha256': CHARGER_SHA256,
             'charging_qualified': False, 'recovery_image_built': False}
         report['unverified'].append('Recovery excludes charging strategies and their dependent thermal and JEITA clients')
-        if result['recovery']['touch']:
-            report['recovery']['touch'] = True
+        if (stage / 'vendor_boot/lib/modules/modules.options').is_file():
             report['recovery']['ramdisk_options_sha256'] = file_sha(
                 stage / 'vendor_boot/lib/modules/modules.options')
+        if result['recovery']['touch']:
+            report['recovery']['touch'] = True
             report['unverified'].append(
                 'Recovery coordinates require resident Goodix firmware and successful panel and input registration')
     (out / 'validation.json').write_text(json.dumps(report, indent=2) + '\n')

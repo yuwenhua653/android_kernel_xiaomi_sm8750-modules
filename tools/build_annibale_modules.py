@@ -18,6 +18,7 @@ import tempfile
 from annibale_services import FAN_GROUP, SERVICE_GROUPS, verify_fan, verify_services
 from audit_annibale_stock import exports
 from verify_annibale_modules import module_info, sections, verify
+import qualify_annibale_mitee as mitee
 
 
 GROUPS = (
@@ -309,11 +310,15 @@ def main():
                         help='platform adds GPU/video/CNSS/BT/SPU; network also adds Kiwi-v2 WLAN and IPA/RMNET; audio adds opt-in Annibale smartpa')
     parser.add_argument('--experimental-sla', action='store_true',
                         help='explicit qualification only: build SLA; no default enable or hardware qualification')
+    parser.add_argument('--mitee-source', type=Path,
+                        help='pinned ported/mitee_dlkm directory for joint audio-profile modpost')
     parser.add_argument('--objects', action='store_true',
                         help='compile directories only; no modpost or loadable modules')
     parser.add_argument('--resume-stage', type=Path,
                         help='reuse a stage only if all source hashes still match')
     args = parser.parse_args()
+    if args.mitee_source and (args.profile != 'audio' or args.objects):
+        parser.error('--mitee-source requires the complete audio profile')
     repo = Path(__file__).resolve().parents[1]
     kernel, kout, clang, output = (p.resolve() for p in
                                   (args.kernel, args.kernel_out, args.clang_bin, args.output))
@@ -368,10 +373,14 @@ def main():
             groups += (FAN_GROUP,)
     if args.experimental_sla:
         groups += ('xiaomi/sla/annibale',)
-    kbuild = '# SPDX-License-Identifier: GPL-2.0-only\n' + ''.join(f'obj-m += {g}/\n' for g in groups)
     copy_groups = (*groups, 'qcom/opensource/mm-drivers/config')
     if args.profile in ('network', 'audio'):
         copy_groups += NETWORK_SOURCES
+    generated = {}
+    if args.mitee_source:
+        generated = mitee.joint_sources(args.mitee_source)
+        groups += (mitee.GROUP,)
+    kbuild = '# SPDX-License-Identifier: GPL-2.0-only\n' + ''.join(f'obj-m += {g}/\n' for g in groups)
     sources = {str(p.relative_to(repo)): sha256(p) for group in copy_groups
                for p in sorted((repo / group).rglob('*')) if p.is_file()}
     symlinks = {str(p.relative_to(repo)): os.readlink(p) for group in copy_groups
@@ -379,7 +388,8 @@ def main():
     for name, target in symlinks.items():
         if Path(target).is_absolute() or not (repo / name).resolve(strict=True).is_relative_to(repo):
             parser.error(f'source symlink is not internal and relative: {name}')
-    sources['Kbuild'] = hashlib.sha256(kbuild.encode()).hexdigest()
+    generated['Kbuild'] = kbuild.encode()
+    sources.update({name: hashlib.sha256(data).hexdigest() for name, data in generated.items()})
     if args.resume_stage:
         stage = args.resume_stage.resolve()
         if stage.parent != output:
@@ -393,7 +403,11 @@ def main():
         stage = Path(tempfile.mkdtemp(prefix='modules-', dir=output))
         for group in copy_groups:
             shutil.copytree(repo / group, stage / group, symlinks=True)
-        (stage / 'Kbuild').write_text(kbuild)
+        for name, data in generated.items():
+            target = stage / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open('xb') as stream:
+                stream.write(data)
     try:
         validate_stage(stage, sources, symlinks)
     except (OSError, ValueError, RuntimeError) as error:
@@ -448,6 +462,10 @@ def main():
     if not result.returncode and not args.objects:
         try:
             report = verify(kout, stage)
+            if args.mitee_source:
+                metadata['mitee_abi'] = mitee.verify_joint(stage, report)
+            elif 'mitee_dlkm' in report['modules']:
+                raise ValueError('unexpected MiTEE module without pinned source')
             required_names = {'camera', 'msm_drm', 'machine_dlkm', 'nxp_nci',
                               'frpc_adsprpc', 'goodix_core', 'xiaomi_touch',
                               'msm_ext_display', 'msm_hw_fence', 'synx_driver'}

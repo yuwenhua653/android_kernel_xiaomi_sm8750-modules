@@ -45,7 +45,7 @@ SERVICE_GROUPS = {
 FAN_GROUP = 'xiaomi/accessory/annibale'
 BUILD_ONLY = {'millet_oem_cgroup', 'perfmgr', 'mca_pwm_fan',
               'mi_perf_memory', 'rss_monitor', 'cpq', 'io_monitor', 'dump_binder'}
-# The trusted execution environment is built in a disposable, isolated tree.
+# The full build retains MiTEE for verification only. Never auto-load it.
 BUILD_ONLY.update({'mitee_dlkm', *(n for names in CANDIDATES.values() for n in names)})
 SERVICE_DEPS = {
     'mi_power': ('qcom_stats',),

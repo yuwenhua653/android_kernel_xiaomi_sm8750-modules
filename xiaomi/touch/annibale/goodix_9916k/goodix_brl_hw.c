@@ -353,11 +353,17 @@ extern struct goodix_ts_core *goodix_core_data;
 
 static int brl_reset(struct goodix_ts_core *cd, int delay)
 {
+	int ret;
+
 	ts_info("chip_reset");
 
-	gpio_direction_output(cd->board_data.reset_gpio, 0);
+	ret = gpio_direction_output(cd->board_data.reset_gpio, 0);
+	if (ret)
+		return ret;
 	usleep_range(2000, 2100);
-	gpio_direction_output(cd->board_data.reset_gpio, 1);
+	ret = gpio_direction_output(cd->board_data.reset_gpio, 1);
+	if (ret)
+		return ret;
 	if (delay < 20)
 		usleep_range(delay * 1000, delay * 1000 + 100);
 	else

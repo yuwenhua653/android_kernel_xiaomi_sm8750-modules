@@ -25,6 +25,7 @@ MOUNTS = {'/', '/data', '/metadata', '/vendor', '/vendor_dlkm', '/system_dlkm', 
 TOUCH_NAMES = {'goodix_ts', 'fts', 'fts_ts', 'focaltech', 'focaltech_ts'}
 AMP_DRIVERS = {'tfa98xx': ('0036', '0034'), 'sipa': ('006e', '006c')}
 PUMP_DRIVER = 'sc8581_charger_pump'
+CHARGER_MODULE = 'mca_business_charger_comp'
 # Keep this standalone script usable without the source tree. Pinned to
 # Documentation/xiaomi/annibale-os406-live-baseline.json.
 BASELINE = {
@@ -98,8 +99,19 @@ def boot_phase(properties, transport):
     return 'unknown'
 
 
-def driver_bindings(listings):
-    """Summarize sysfs links only. Do not query I2C, registers or calibration."""
+def pump_identity(status, value):
+    """Classify only the driver's cached master ID, independent of probe success."""
+    model, state = 'unknown', 'unknown'
+    if status == 'ok':
+        if value in ('SC8585', 'SY6541'):
+            model, state = value, 'identified_in_driver'
+        elif value in ('read_error', 'conflicting'):
+            state = value
+    return {'pump_model': model, 'pump_model_status': state, 'charging_qualified': False}
+
+
+def driver_bindings(listings, *, master_status=None, master_value=None):
+    """Summarize sysfs links and the cached identity without querying I2C."""
     def buses(driver, address):
         return {s.split('-')[0] for s in listings[driver].splitlines()
                 if re.fullmatch(r'[0-9]+-' + address, s)}
@@ -112,7 +124,7 @@ def driver_bindings(listings):
     # accepts multiple IDs and a rejected probe has no binding at all.
     result['pump_driver_bound_at_006e'] = (None if listings[PUMP_DRIVER] is None else
                                             bool(buses(PUMP_DRIVER, '006e')))
-    result['pump_model'] = 'unknown'
+    result.update(pump_identity(master_status, master_value))
     result['amplifier_hardware_verified'] = False
     return result
 
@@ -194,29 +206,48 @@ def capture(adb, serial, *, transport='device'):
     report['touch_input_names'] = [line for line in inputs.pop('stdout').splitlines()
                                    if line in TOUCH_NAMES]
     report['queries']['touch_inputs'] = inputs
-    param = shell('cat', '/sys/module/goodix_core/parameters/recovery_coords')
-    coords = {'Y': True, 'N': False}.get(param.pop('stdout'))
-    report['queries']['recovery_coords'] = param
+
+    def recovery_option(module, name):
+        # Older builds may not expose this parameter. Missing or unreadable
+        # values are unknown, even when the module is listed in /proc/modules.
+        item = shell('cat', '/sys/module/' + module + '/parameters/' + name)
+        value = {'Y': True, 'N': False}.get(item.pop('stdout'))
+        report['queries'][name] = item
+        return value
+
+    coords = recovery_option('goodix_core', 'recovery_coords')
+    no_buck = recovery_option(CHARGER_MODULE, 'recovery_no_buck')
     listings = {}
     for driver in (*AMP_DRIVERS, PUMP_DRIVER):
         item = shell('ls', '-1', '/sys/bus/i2c/drivers/' + driver)
         raw = item.pop('stdout')
         listings[driver] = raw if item['status'] == 'ok' else None
         report['queries']['bindings_' + driver] = item
+    # SY6541 can be identified before the SC driver declines to bind.
+    # Stock and older OSS kernels may not expose this read-only attribute.
+    master = shell('cat', '/sys/bus/i2c/drivers/' + PUMP_DRIVER + '/master_model')
+    bindings = driver_bindings(listings, master_status=master['status'], master_value=master.pop('stdout'))
+    report['queries']['master_model'] = master
     phase = boot_phase(report['properties'], transport)
+    expect_disabled = phase in ('android_starting', 'android_boot_completed', 'charger')
     report['assessment'] = {
         **assess(report['properties'], report['mounts']),
         'boot_phase': phase,
-        'driver_bindings': driver_bindings(listings),
+        'driver_bindings': bindings,
         'touch': {
             'goodix_core_listed': ('goodix_core' in report['loaded_module_names']
                                    if modules['status'] == 'ok' else None),
             'recovery_coords': coords,
-            'unexpected_recovery_coords': (coords if phase in (
-                'android_starting', 'android_boot_completed', 'charger') else None),
+            'unexpected_recovery_coords': coords if expect_disabled else None,
             'goodix_ts_name_seen': ('goodix_ts' in report['touch_input_names']
                                     if inputs['status'] == 'ok' else None),
             'coordinate_events_verified': False,
+        },
+        'charger': {
+            'mca_business_charger_comp_listed': (CHARGER_MODULE in report['loaded_module_names']
+                                                  if modules['status'] == 'ok' else None),
+            'recovery_no_buck': no_buck,
+            'unexpected_recovery_no_buck': no_buck if expect_disabled else None,
         },
     }
     return report

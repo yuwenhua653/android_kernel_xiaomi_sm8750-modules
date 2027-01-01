@@ -35,7 +35,7 @@ enum {
 	GOODIX_NORMAL_RESET_DELAY_MS = 100, GOODIX_CMD_FRAMEDATA = 0x90,
 	GOODIX_CMD_TOUCHDATA = 0x91, GOODIX_SLEEP_CMD = 0x84
 };
-#define ts_info(...) ((void)0)
+static void ts_info(const char *fmt, ...) {}
 #define ts_warn(...) ((void)0)
 #define ts_err(...) ((void)0)
 #define ts_debug(...) ((void)0)
@@ -60,11 +60,12 @@ struct input_dev { int mutex, slot, x, y, fingers, touch, tool, syncs, info, wid
 struct goodix_ts_core;
 struct goodix_ts_esd {
 	bool irq_status;
-	int esd_on, esd_notifier;
+	int esd_on;
+	struct { int notifier_call; } esd_notifier;
 	struct delayed_work esd_work;
 	struct goodix_ts_core *ts_core;
 };
-struct goodix_ic_info_misc { u32 touch_data_addr, frame_data_addr; };
+struct goodix_ic_info_misc { u32 touch_data_addr, frame_data_addr, esd_addr; };
 struct goodix_ic_info { struct goodix_ic_info_misc misc; };
 struct goodix_ts_hw_ops {
 	int (*read_version)(struct goodix_ts_core *, struct goodix_fw_version *);
@@ -119,19 +120,33 @@ static struct {
 	struct irq_desc irq;
 	struct input_dev input;
 	bool registered, notifier, in_irq;
+	bool no_esd, late_restore, reset_on_enable;
+	int reset_fault, low, high;
 	int commands, cycles, restored, masks, drained, config, ack, pid_reads, raw_reads;
 	int fod_mode, fod_updates, fod_pressed, overlay_reads;
 	u8 frame[8 + 8 * GOODIX_MAX_TOUCH + 2 + 8];
 } host;
 #define irq_to_desc(index) (&host.irq)
 static void disable_irq_nosync(int irq) { assert(host.irq.depth++ == 0); host.masks++; }
+static void startup_reset_irq(void);
 static void enable_irq(int irq)
 {
 	assert(host.registered && goodix_core_data->input_dev && !goodix_core_data->enable_touch_raw);
 	assert(goodix_core_data->init_stage == CORE_INIT_STAGE2 && host.restored);
 	assert(--host.irq.depth == 0);
+	if (host.reset_on_enable)
+		startup_reset_irq();
 }
-static void synchronize_irq(int irq) { assert(!host.in_irq && host.irq.depth); host.drained++; }
+static void synchronize_irq(int irq)
+{
+	assert(!host.in_irq && host.irq.depth);
+	host.drained++;
+	/* An in-flight reset request observed esd_on before cancellation. */
+	if (host.late_restore) {
+		goodix_core_data->ts_esd.esd_work.work.pending = 1;
+		host.late_restore = false;
+	}
+}
 static int goodix_ts_get_lockdown_info(struct goodix_ts_core *cd) { return host.fault == LOCKDOWN ? -EIO : 0; }
 static int goodix_match_panel(struct goodix_ts_core *cd) { return 0; }
 static int version(struct goodix_ts_core *cd, struct goodix_fw_version *ver)
@@ -144,6 +159,7 @@ static int version(struct goodix_ts_core *cd, struct goodix_fw_version *ver)
 static int info(struct goodix_ts_core *cd, struct goodix_ic_info *ic)
 {
 	ic->misc.touch_data_addr = 0x1000;
+	ic->misc.esd_addr = host.no_esd ? 0 : 0x2000;
 	return host.fault == INFO ? -EIO : 0;
 }
 static int pid_read(struct goodix_ts_core *cd, u32 addr, u8 *out, u32 len)
@@ -178,7 +194,11 @@ static int command(struct goodix_ts_core *cd, struct goodix_ts_cmd *cmd)
 }
 static int reset(struct goodix_ts_core *cd, int delay) { return host.fault == RESET ? -EIO : 0; }
 static int resume(struct goodix_ts_core *cd) { return host.fault == RESUME ? -EIO : 0; }
-static int check(struct goodix_ts_core *cd) { return host.fault == ESD ? -EIO : 0; }
+static int check(struct goodix_ts_core *cd)
+{
+	assert(cd->ic_info.misc.esd_addr);
+	return host.fault == ESD ? -EIO : 0;
+}
 static int ack(struct goodix_ts_core *cd) { host.ack++; return 0; }
 static int frame_read(struct goodix_ts_core *cd, u32 addr, u8 *out, u32 count)
 {
@@ -236,11 +256,24 @@ static int raw_updates;
 #define goodix_send_ic_config(cd, type) (host.config++, 0)
 static int goodix_ts_power_on(struct goodix_ts_core *cd) { host.cycles++; return 0; }
 static int goodix_ts_power_off(struct goodix_ts_core *cd) { assert(host.irq.depth); return 0; }
-#define goodix_ts_esd_off(cd) ((cd)->ts_esd.esd_on = 0)
-#define goodix_ts_esd_on(cd) ((cd)->ts_esd.esd_on = 1)
-#define goodix_ts_esd_init(cd) ((cd)->ts_esd.ts_core = (cd), goodix_ts_esd_on(cd))
+#define INIT_DELAYED_WORK(dwork, fn) ((dwork)->work.pending = 0)
+#define goodix_esd_notifier_callback 1
+#define goodix_ts_register_notifier(ptr) assert((ptr)->notifier_call)
 #define goodix_ts_unregister_notifier(ptr) ((void)(ptr))
-#define schedule_delayed_work(dwork, ticks) ((dwork)->work.pending++)
+static bool schedule_delayed_work(struct delayed_work *dwork, unsigned long ticks)
+{
+	assert(ticks == 3 * HZ);
+	if (dwork->work.pending) return false;
+	dwork->work.pending = 1;
+	return true;
+}
+static bool cancel_delayed_work_sync(struct delayed_work *dwork)
+{
+	bool was_pending = dwork->work.pending;
+	assert(!host.in_irq);
+	dwork->work.pending = 0;
+	return was_pending;
+}
 #define goodix_get_x_resolution() 1156
 #define goodix_get_y_resolution() 2510
 static int goodix_ts_stage2_init(struct goodix_ts_core *cd)
@@ -274,6 +307,7 @@ static int register_touch_panel(struct device *dev, int id, struct hardware_para
 static int is_enable_touchraw = 1;
 struct regulator { int active, fail_on, fail_off; };
 static int gpio_error, gpio_high[4], delay_ms;
+#define gpio_get_value(pin) (gpio_high[(pin)])
 static int regulator_enable(struct regulator *rail)
 {
 	if (rail->fail_on) return rail->fail_on;
@@ -287,6 +321,12 @@ static int regulator_disable(struct regulator *rail)
 }
 static int gpio_direction_output(int pin, int level)
 {
+	if (pin == 161) {
+		if (level) host.high++;
+		else host.low++;
+		if (host.reset_fault == level + 1) return level ? -EBUSY : -EIO;
+		return 0;
+	}
 	if (pin == gpio_error && level) return -EINVAL;
 	gpio_high[pin] = level;
 	return 0;
@@ -294,6 +334,11 @@ static int gpio_direction_output(int pin, int level)
 #define usleep_range(min, max) (delay_ms += (min) / 1000)
 #define msleep(t) (delay_ms += (t))
 #define brl_reset_after(cd) (host.fault == RESET ? -ETIMEDOUT : 0)
+static int brl_select_spi_mode(struct goodix_ts_core *cd)
+{
+	assert(cd->bus->ic_type == IC_TYPE_BERLIN_D);
+	return 0;
+}
 
 /* Annibale uses GPIO 161/162 and regulators for both supply rails. */
 #define EPROBE_DEFER 517
@@ -742,17 +787,107 @@ static void test_input_resume(void)
 	host.in_irq = true;
 	assert(!goodix_ts_request_handle(&device, &event));
 	host.fault = RESET;
+	device.ts_esd.irq_status = true;
 	assert(goodix_ts_request_handle(&device, &event) == -EIO && !device.irq_enabled);
 	host.in_irq = false;
 	host.fault = OK;
+	assert(device.ts_esd.esd_work.work.pending == 1);
+	device.ts_esd.esd_work.work.pending = 0;
 	goodix_ts_esd_work(&device.ts_esd.esd_work.work);
 	assert(device.irq_enabled && device.ts_esd.esd_work.work.pending == 1);
 	host.fault = ESD;
+	device.ts_esd.esd_work.work.pending = 0;
 	goodix_ts_esd_work(&device.ts_esd.esd_work.work);
 	assert(device.irq_enabled && host.cycles == 5);
 	goodix_recovery_stop(&device);
 	assert(!device.irq_enabled && !host.registered && !host.notifier && !device.input_dev);
 	assert(!goodix_core_data && goodix_recovery_display(true, 0) == -ENODEV);
+}
+
+static void startup_reset_irq(void)
+{
+	struct goodix_ts_event reset_event = { .request_code = REQUEST_TYPE_RESET };
+
+	host.reset_on_enable = false;
+	assert(!device.ts_esd.ts_core && !device.ts_esd.esd_on);
+	host.in_irq = true;
+	assert(goodix_ts_request_handle(&device, &reset_event) == -EIO);
+	host.in_irq = false;
+	assert(!device.irq_enabled && !device.ts_esd.esd_work.work.pending);
+}
+
+static void test_reset_edges_and_deferred_restore(void)
+{
+	struct goodix_ts_event reset_event = { .request_code = REQUEST_TYPE_RESET };
+	struct work_struct *work = &device.ts_esd.esd_work.work;
+
+	ops.reset = brl_reset;
+	ops.resume = brl_resume;
+	for (int error = 0; error <= 2; ++error) {
+		init_fixture(OK);
+		host.no_esd = true;
+		assert(!goodix_recovery_start(&device));
+		assert(!work->pending);
+		host.reset_fault = error;
+		host.in_irq = true;
+		device.ts_esd.irq_status = true;
+		int ret = goodix_ts_request_handle(&device, &reset_event);
+		host.in_irq = false;
+		assert(ret == (error == 1 ? -EIO : error == 2 ? -EBUSY : 0));
+		assert(host.low == 1 && host.high == (error != 1));
+		assert(host.commands == (error ? 2 : 4));
+		assert(device.irq_enabled == !error && !host.drained);
+		assert(work->pending == !!error);
+		if (error) {
+			work->pending = 0;
+			goodix_ts_esd_work(work);
+			assert(device.irq_enabled && host.cycles == 1 && !work->pending);
+		}
+		assert(!goodix_recovery_display(false, 0));
+		assert(!goodix_recovery_display(true, 0));
+		assert(host.cycles == (error ? 2 : 0) && device.irq_enabled && !work->pending);
+		goodix_recovery_stop(&device);
+	}
+
+	/* The first IRQ can fail before the delayed work is initialized. */
+	init_fixture(OK);
+	ops.esd_check = NULL;
+	host.reset_on_enable = true;
+	host.reset_fault = 1;
+	assert(!goodix_recovery_start(&device));
+	assert(!host.reset_on_enable && !device.irq_enabled && work->pending);
+	host.reset_fault = 0;
+	work->pending = 0;
+	goodix_ts_esd_work(work);
+	assert(device.irq_enabled && host.cycles == 1 && !work->pending);
+	goodix_recovery_stop(&device);
+	ops.esd_check = check;
+
+	/* No periodic check is possible. A failed one-shot must not loop. */
+	init_fixture(OK);
+	host.no_esd = true;
+	assert(!goodix_recovery_start(&device));
+	host.fault = COORD;
+	host.in_irq = true;
+	assert(goodix_ts_request_handle(&device, &reset_event) == -EIO);
+	host.in_irq = false;
+	assert(work->pending && !device.irq_enabled);
+	work->pending = 0;
+	goodix_ts_esd_work(work);
+	assert(!work->pending && !device.irq_enabled && host.cycles == 1);
+	host.fault = OK;
+	host.late_restore = true;
+	assert(!goodix_recovery_display(false, 0) && !work->pending);
+	assert(!goodix_recovery_display(true, 0) && device.irq_enabled);
+	host.reset_fault = 1;
+	host.in_irq = true;
+	assert(goodix_ts_request_handle(&device, &reset_event) == -EIO);
+	host.in_irq = false;
+	assert(work->pending);
+	goodix_recovery_stop(&device);
+	assert(!work->pending && !device.irq_enabled);
+	ops.reset = reset;
+	ops.resume = resume;
 }
 static void test_normal_raw(void)
 {
@@ -837,6 +972,7 @@ int main(void)
 	test_two_finger_overlay(false);
 	test_two_finger_overlay(true);
 	test_input_resume();
+	test_reset_edges_and_deferred_restore();
 	test_normal_raw();
 	test_power_rollback();
 	return 0;

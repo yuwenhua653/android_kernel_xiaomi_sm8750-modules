@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Build a disposable MiTEE ABI probe. No loading, signing, staging or fetching.
+"""Prepare pinned MiTEE sources and check the linked ABI. The standalone CLI is disposable.
 
 Supply the ported/mitee_dlkm directory from klarnet2009/dada-closed-modules
 at the revision below. Only the pinned top-level C sources and headers are
@@ -17,6 +17,9 @@ import tempfile
 from audit_annibale_stock import exports
 from verify_annibale_modules import module_info, verify
 
+GROUP = 'xiaomi/mitee/annibale'
+REPOSITORY = 'https://github.com/klarnet2009/dada-closed-modules.git'
+SUBDIR = 'ported/mitee_dlkm'
 REVISION = '3c6328d3485aa7a630fe39af99f5a7d3e6e4f58e'
 SOURCE_SHA256 = '9ea2726bd7b5f15af775dd07e5aa71c5b1cbe1bc7806f27a824f6bda2059506c'
 REF_SHA = {
@@ -100,6 +103,39 @@ def check_reference(path, imports):
     if info['name'] != ['mitee_dlkm'] or exports(path) != EXPORTS:
         raise ValueError('MiTEE reference mismatch')
     return check_pinned_pairs(imports, reference=required)
+
+
+def joint_sources(root):
+    """Generate a closed set of files, including the Kbuild we control."""
+    with tempfile.TemporaryDirectory(prefix='annibale-prepare-') as tmp:
+        stage = Path(tmp)
+        prepare(read_sources(root), stage)
+        return {GROUP + '/' + p.name: p.read_bytes() for p in sorted(stage.iterdir())}
+
+
+def verify_joint(stage, report):
+    """Re-read the actual joint modpost output, including its providers."""
+    binary = stage / GROUP / 'mitee_dlkm.ko'
+    item = report['modules'].get('mitee_dlkm', {})
+    if (item.get('path') != str(binary) or binary.is_symlink() or
+            binary.resolve() != binary or not binary.is_file()):
+        raise ValueError('missing or misplaced joint MiTEE module')
+    with binary.open('rb') as stream:
+        sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+    if item.get('sha256') != sha:
+        raise ValueError('MiTEE module changed after verification')
+    info, imports = module_info(binary)
+    deps = {n.replace('-', '_') for n in info['depends'][0].split(',') if n}
+    if (info['name'] != ['mitee_dlkm'] or info['vermagic'] != [report['vermagic']] or
+            deps != PROVIDERS or set(item['depends']) != PROVIDERS or
+            not PROVIDERS.issubset(report['modules']) or exports(binary) != EXPORTS):
+        raise ValueError('unexpected joint MiTEE identity, providers or exports')
+    pairs = check_pinned_pairs(imports)
+    return {'release': report['release'], 'revision': REVISION, 'source_sha256': SOURCE_SHA256,
+            'repository': REPOSITORY, 'subdir': SUBDIR, 'scope': 'joint modpost, build only',
+            'module_sha256': sha, 'path': binary.relative_to(stage).as_posix(),
+            'flash_ready': False, 'hardware_verified': False, 'providers': sorted(PROVIDERS),
+            'imports': len(imports), 'mode': 'pairs', **{name: pairs for name in REF_SHA}}
 
 
 def main():

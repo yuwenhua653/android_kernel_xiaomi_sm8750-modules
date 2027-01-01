@@ -61,6 +61,34 @@ class PowerSupplierTests(unittest.TestCase):
 
 
 class ChargingBusTests(unittest.TestCase):
+    def test_wired_monitor_requires_explicit_board_and_single_gauge(self):
+        charger = {'compatible': b'mca,business_charger\0', 'support-wls': encode(0)}
+        monitor = {'compatible': b'mca,vbat_ovp_monitor\0', 'fg_type': encode(0)}
+        gauge = {'compatible': b'xiaomi,strategy_fg\0', 'fg_type': encode(0)}
+        nodes = {'/': {}, '/soc': {}, '/soc/monitor': monitor, '/soc/bc': charger, '/soc/fg': gauge}
+        tree = SimpleNamespace(nodes=nodes)
+        self.assertEqual(power.inspect_vbat_monitor(tree, decode)['mca,business_charger'], '/soc/bc')
+        for target, key in ((charger, 'support-wls'), (monitor, 'fg_type'), (gauge, 'fg_type')):
+            for value in (None, b'', b'\0', encode(1), encode(0, 0)):
+                with patch.dict(target), self.assertRaises(ValueError):
+                    if value is None:
+                        del target[key]
+                    else:
+                        target[key] = value
+                    power.inspect_vbat_monitor(tree, decode)
+        with patch.dict(nodes), self.assertRaisesRegex(ValueError, 'siblings'):
+            nodes['/bc'] = nodes.pop('/soc/bc')
+            power.inspect_vbat_monitor(tree, decode)
+        with patch.dict(nodes, {'/soc/bc2': charger}), self.assertRaisesRegex(ValueError, 'one enabled'):
+            power.inspect_vbat_monitor(tree, decode)
+        for kind in ('platform', 'basic', 'quick'):
+            wls = {'compatible': ('mca,' + kind + '_wireless\0').encode()}
+            with patch.dict(nodes, {'/soc/wls': wls}):
+                with self.assertRaisesRegex(ValueError, 'wireless provider'):
+                    power.inspect_vbat_monitor(tree, decode)
+                wls['status'] = b'disabled\0'
+                power.inspect_vbat_monitor(tree, decode)
+
     def test_bus_and_charge_pump_constraints(self):
         pins = '/pinctrl'
         nodes = {'/': {}, '/bus5': {}, '/bus6': {},

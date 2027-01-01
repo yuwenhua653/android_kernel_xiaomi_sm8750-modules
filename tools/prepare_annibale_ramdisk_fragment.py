@@ -59,7 +59,7 @@ def main():
     recovery = validate(stage, validation)
     if recovery:
         index_names.add('modules.load.recovery')
-        if validation['recovery']['touch']:
+        if 'lib/modules/modules.options' in files:
             index_names.add('modules.options')
     require({'lib/modules/' + name for name in index_names} <= files.keys(), 'missing module index')
     require(all(name.startswith('lib/modules/') and

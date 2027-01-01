@@ -69,12 +69,13 @@ class GoodixRecoveryTests(unittest.TestCase):
             (UTIL, ('goodix_append_checksum', 'checksum_cmp')),
             (HW, ('brl_power_on', 'brl_irq_enbale', 'goodix_htc_enable_touch_raw', 'goodix_htc_enable_touch_coord',
                   'goodix_htc_enable', 'goodix_parse_finger', 'goodix_touch_handler',
-                  'brl_event_handler', 'brl_suspend')),
+                  'brl_event_handler', 'brl_suspend', 'brl_reset', 'brl_resume')),
             (CORE, ('goodix_parse_dt_resolution', 'goodix_parse_dt', 'goodix_ts_irq_setup', 'goodix_ts_pinctrl_init',
                     'goodix_ts_map_irq', 'goodix_ts_put_failed_supplies',
                     'goodix_ts_report_finger', 'goodix_ts_release_connects',
                     'goodix_recovery_coordinates', 'goodix_ts_request_handle',
-                    'goodix_recovery_quiesce', 'goodix_recovery_restore', 'goodix_ts_esd_work',
+                    'goodix_ts_esd_off', 'goodix_recovery_quiesce', 'goodix_recovery_park',
+                    'goodix_recovery_restore', 'goodix_ts_esd_work', 'goodix_ts_esd_on', 'goodix_ts_esd_init',
                     'goodix_recovery_display', 'goodix_recovery_start', 'goodix_recovery_stop'))):
             parts.extend(function(code, name) for name in names)
         parts.append(SYS[SYS.index('CREATE_ATTR(enable_touch_raw,'):SYS.index('CREATE_ATTR(palm_sensor,')])

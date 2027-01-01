@@ -9,7 +9,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from annibale_recovery_handoff import (RAMDISK, RECOVERY_AUDIO, RECOVERY_RC, TOUCH_MODULES,
+from annibale_recovery_handoff import (CHARGER_MODULE, NO_BUCK_OPTIONS, RAMDISK, RECOVERY_AUDIO,
+                                       RECOVERY_RC, TOUCH_MODULES, recovery_options,
                                        TOUCH_OPTIONS, TOUCH_RC, convert_recovery, recovery_modules)
 from stage_annibale_android import write_make_example
 
@@ -133,6 +134,61 @@ all:
                 self.generate()
         options.unlink()
         with self.assertRaisesRegex(ValueError, 'recovery touch options'):
+            self.generate()
+
+    @patch('annibale_recovery_handoff.module_info')
+    def test_charger_only_option_stays_in_recovery(self, info):
+        name = CHARGER_MODULE + '.ko'
+        rel = 'vendor_dlkm/lib/modules/' + name
+        self.entries.append({'partition': 'vendor_dlkm', 'destination': rel})
+        (self.stage / rel).write_text(name)
+        (self.root / name).write_text(name)
+        (self.root / 'modules.load.recovery').write_text(self.recovery + name + '\n')
+        options = self.root / 'modules.options'
+        info.return_value = ({'name': [CHARGER_MODULE], 'parmtype': ['recovery_no_buck:bool']}, {})
+        for raw in (None, NO_BUCK_OPTIONS * 2, TOUCH_OPTIONS, NO_BUCK_OPTIONS.replace('=1', '=0')):
+            if raw:
+                options.write_text(raw)
+            with self.assertRaisesRegex(ValueError, 'MCA options'):
+                self.generate()
+        options.write_text(NO_BUCK_OPTIONS)
+        self.generate()
+        with (self.out / 'Makefile').open('a') as out:
+            out.write('\t@echo "$(BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE)"\n')
+        run = self.make()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = run.stdout.splitlines()
+        self.assertNotIn(name, lines[1])
+        self.assertIn(name, lines[2])
+        self.assertIn(name, lines[3])
+        self.assertEqual(lines[-1], 'modules/vendor_boot/lib/modules/modules.options')
+        for prefix in ('VENDOR_RAMDISK', 'VENDOR_KERNEL_RAMDISK'):
+            self.assertNotEqual(self.make('BOARD_' + prefix + '_CHARGER_KERNEL_MODULES_LOAD=' + name).returncode, 0)
+        for part in ('vendor_dlkm', 'system_dlkm'):
+            late = self.stage / part / 'lib/modules/modules.options'
+            for value in (NO_BUCK_OPTIONS, 'options mca-business-charger-comp recovery-no-buck=1',
+                          'options mca_business_charger_comp "recovery_no_buck=1"',
+                          'options mca-business-charger-comp "recovery-no-buck=1"',
+                          'dyn_options /vendor/lib/modules/' + name + ' root unused'):
+                late.write_text(value)
+                with self.assertRaisesRegex(ValueError, 'MCA recovery options'):
+                    self.generate()
+            late.unlink()
+        with self.assertRaisesRegex(ValueError, 'conflicts with buck'):
+            recovery_options(self.stage, (name, 'mca-strategy-buckchg.ko'))
+        with self.assertRaisesRegex(ValueError, 'charger filename'):
+            recovery_options(self.stage, (name.replace('_', '-'),))
+        for params in (['recovery_no_buck:bool'] * 2, ['recovery_no_buck:int']):
+            info.return_value = ({'name': [CHARGER_MODULE], 'parmtype': params}, {})
+            with self.assertRaisesRegex(ValueError, 'invalid recovery_no_buck'):
+                self.generate()
+        info.return_value = ({'name': ['wrong']}, {})
+        with self.assertRaisesRegex(ValueError, 'wrong recovery charger'):
+            self.generate()
+        self.entries[-1].update(partition='vendor_boot', destination=RAMDISK + '/' + name)
+        (self.root / 'modules.load').write_text('gcc-sun.ko\n' + name + '\n')
+        (self.root / 'modules.load.recovery').write_text('gcc-sun.ko\n' + name + '\nrepeater.ko\n')
+        with self.assertRaisesRegex(ValueError, 'normal first-stage'):
             self.generate()
 
     def test_no_options_for_plain_recovery(self):

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Recovery dependency and ramdisk separation regressions."""
 import hashlib
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 import sys
@@ -90,10 +91,15 @@ class RecoveryTests(unittest.TestCase):
 
     @patch('annibale_recovery_handoff.module_info')
     def test_copies_indexes_and_touch_opt_in(self, module_info):
-        module_info.return_value = ({'name': ['goodix_core'], 'parmtype': ['recovery_coords:bool']}, {})
+        def metadata(path):
+            if path.stem == 'goodix_core':
+                return {'name': [path.stem], 'parmtype': ['recovery_coords:bool']}, {}
+            self.assertEqual(path.stem, 'mca_business_charger_comp')
+            return {'name': [path.stem], 'parmtype': ['recovery_no_buck:bool'] if modern else []}, {}
+        module_info.side_effect = metadata
         test = plan(['early'], [*recovery.BASE, *recovery.TOUCH, 'unused'], [])
-        for touch in (False, True):
-            with self.subTest(touch=touch), tempfile.TemporaryDirectory() as tmp:
+        for touch, modern in product((False, True), repeat=2):
+            with self.subTest(touch=touch, modern=modern), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 report = {'modules': []}
                 for e in test['entries']:
@@ -107,9 +113,13 @@ class RecoveryTests(unittest.TestCase):
                 report['recovery'] = record
                 self.assertEqual(record['touch'], touch)
                 options = disk / 'modules.options'
-                self.assertEqual(options.exists(), touch)
-                if touch:
-                    self.assertEqual(options.read_text(), 'options goodix_core recovery_coords=1\n')
+                self.assertEqual(options.exists(), touch or modern)
+                expected = 'options goodix_core recovery_coords=1\n' if touch else ''
+                if modern:
+                    expected += 'options mca_business_charger_comp recovery_no_buck=1\n'
+                if expected:
+                    self.assertEqual(options.read_text(), expected)
+                report['partitions'] = {'vendor_boot': {'module_options': expected.splitlines()}}
                 self.assertEqual(record['module_count'], len(copies) + 1)
                 self.assertNotIn('unused', record['added'])
                 self.assertEqual('goodix_core' in record['added'], touch)
@@ -119,6 +129,9 @@ class RecoveryTests(unittest.TestCase):
                                                         for p in disk.glob('*.ko')))
                 (disk / 'modules.softdep').write_text('# none\n')
                 self.assertEqual(len(recovery.validate(root, report, test)), record['module_count'])
+                bad = dict(report, partitions={'vendor_boot': {'module_options': ['invalid']}})
+                with self.assertRaisesRegex(ValueError, 'options metadata'):
+                    recovery.validate(root, bad, test)
                 with self.assertRaisesRegex(ValueError, 'unexpected recovery list'):
                     recovery.validate(root, {})
                 with self.assertRaisesRegex(ValueError, 'closure differs'):

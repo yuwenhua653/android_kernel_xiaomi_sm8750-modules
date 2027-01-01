@@ -104,11 +104,12 @@ def validate_dep(text, entries, verification, preloaded=()):
 
 
 def write_make_example(output, plan):
-    from annibale_recovery_handoff import RAMDISK, TOUCH_OPTIONS, recovery_modules, recovery_touch
+    from annibale_recovery_handoff import RAMDISK, recovery_modules, recovery_options
     # The standalone stage and the ROM handoff use the same stage-relative paths.
     # The latter nests the staged partitions under modules/ and keeps only entries.
     stage_root = output / 'modules' if (output / 'modules').is_dir() else output
     recovery = recovery_modules(stage_root, plan['entries'])
+    early_options = recovery_options(stage_root, recovery)
     scope = 'partial normal and recovery module lists' if recovery else 'partial normal-boot source qualification'
     vendor = {module_name(Path(e['destination']).stem) for e in plan['entries']
               if e['partition'] == 'vendor_dlkm'}
@@ -154,7 +155,7 @@ def write_make_example(output, plan):
                       'ifeq ($(and $(BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD),'
                       '$(BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD)),)',
                       '$(error Missing normal or recovery module list)', 'endif']
-            if recovery_touch(recovery):
+            if early_options:
                 # A charger list can use the same index. Its basename requests
                 # must stay within the normal first-stage dependency closure.
                 lines += [
@@ -167,8 +168,8 @@ def write_make_example(output, plan):
         relative = f'{partition}/lib/modules/modules.options'
         staged = stage_root / relative
         expected = options if partition == 'vendor_dlkm' else ''
-        if partition == 'vendor_boot' and recovery_touch(recovery):
-            expected = TOUCH_OPTIONS
+        if partition == 'vendor_boot':
+            expected = early_options
         if staged.is_symlink() or (staged.exists() != bool(expected)) or (
                 expected and (not staged.is_file() or staged.read_bytes() != expected.encode())):
             raise ValueError(f'missing or unexpected staged {relative}')
@@ -357,8 +358,8 @@ def stage(kout, external, policy_path, output, depmod, strip, odm_root=None, *, 
                 if options:
                     (target / 'modules.options').write_text(options)
                     checked['module_options'] = options.splitlines()
-                if partition == 'vendor_boot' and recovery_touch:
-                    checked['module_options'] = annibale_recovery.TOUCH_OPTIONS.splitlines()
+                if partition == 'vendor_boot' and recovery and (target / 'modules.options').is_file():
+                    checked['module_options'] = (target / 'modules.options').read_text().splitlines()
                 checked['installed_module_count'] = len(own)
                 checked['runtime_directory'] = '/' + (MOUNTS[partition] + '/' if MOUNTS[partition] else '') + 'lib/modules'
                 report['partitions'][partition] = checked

@@ -49,6 +49,20 @@ class InventoryTests(unittest.TestCase):
         (self.early / 'modules.softdep').write_text('')
         return tuple(names)
 
+    def test_unowned_charger_file_cannot_use_recovery_copies(self):
+        self.add_recovery(True)
+        charger = self.early / 'modules.load.charger'
+        for value in ('goodix_core.ko', 'mca_business_charger_comp.ko', 'early.ko'):
+            charger.write_text(value + '\n')
+            with self.assertRaisesRegex(ValueError, 'unowned charger'):
+                handoff_inventory(self.bundle)
+            charger.unlink()
+        for target in ('modules.load.recovery', 'absent'):
+            charger.symlink_to(target)
+            with self.assertRaisesRegex(ValueError, 'unowned charger'):
+                handoff_inventory(self.bundle)
+            charger.unlink()
+
     def test_recovery_does_not_change_normal_owners(self):
         normal, names = handoff_inventory(self.bundle)
         self.assertEqual(names, ())
@@ -152,7 +166,10 @@ class InventoryTests(unittest.TestCase):
         self.add_recovery(True)
         inventory = module_inventory(self.bundle)
         inventory['goodix_core']['parameters'] = ['recovery_coords']
-        for cmd in ('insmod /vendor/lib/modules/goodix_core.ko recovery_coords=1',
+        inventory['mca_business_charger_comp'] = dict(inventory['goodix_core'], parameters=['recovery_no_buck'])
+        for cmd in ('insmod /vendor/lib/modules/mca_business_charger_comp.ko recovery_no_buck=1',
+                    'modprobe -d /vendor/lib/modules mca-business-charger-comp recovery-no-buck=1',
+                    'insmod /vendor/lib/modules/goodix_core.ko recovery_coords=1',
                     'modprobe -d /vendor/lib/modules goodix-core recovery-coords=1'):
             actions = check_module_actions({'boot.rc': 'on boot\n    ' + cmd + '\n'}, inventory)
             self.assertEqual(actions['issues'][0]['kind'], 'recovery_option_outside_first_stage')
