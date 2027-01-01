@@ -23,3 +23,5 @@ adb shell cat /sys/bus/i2c/drivers/sc8581_charger_pump/master_model
 - `mitee-abi.json` 从真实联编 ELF 核对文件摘要、vermagic、5 个依赖、3 个导出和 187 对导入符号及其 CRC。允许编译器额外引入已由本次内核验证的 `__sw_hweight32`。
 - `source-coverage.json` 必须覆盖两套参考清单，且同名集合必须包含 `mitee_dlkm`。只运行独立探针无法满足这一条件。
 - 这份上游实现仍不完整。`xiaomi/mitee/annibale/mitee_dlkm.ko` 只保留在编译产物中，列入 `BUILD_ONLY`，不加入普通、Recovery 或关机充电启动清单。联编结果不能证明可信应用或固件交互正常，请勿在真机加载该模块。
+
+旧版普通策略即使没有 `oss_profile`，也会检查依赖展开后的模块归属和内建列表。导入已有计划、生成 Recovery 副本、生成 ROM 的 Make 配置时再次拒绝 MiTEE。另行传入的两类关机充电加载变量同样不得请求该模块。以上检查同时覆盖连字符和下划线写法。

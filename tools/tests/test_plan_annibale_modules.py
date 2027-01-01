@@ -39,6 +39,32 @@ class PartitionPlanTests(unittest.TestCase):
         self.assertFalse(r['flashable'])
         self.assertFalse(r['complete_device'])
 
+    def test_no_mitee_even_without_oss_profile(self):
+        self.assertNotIn('oss_profile', self.p)
+        with self.assertRaisesRegex(ValueError, 'mitee_dlkm is build-only'):
+            self.run_plan(['mitee_dlkm'])
+        self.v['modules']['mitee_dlkm'] = module('mitee_dlkm')
+        self.assertEqual(self.run_plan()['selected_module_count'], 2)
+        self.p['ownership'].append(self.owner('mitee-dlkm'))
+        for key, request in [('depends', 'mitee-dlkm'), ('softdep', 'pre: mitee_dlkm')]:
+            radio = self.v['modules']['radio']
+            radio[key].append(request)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'mitee_dlkm is build-only'):
+                self.run_plan()
+            radio[key].pop()
+        self.p['roots'].append('mitee-dlkm')
+        with self.assertRaisesRegex(ValueError, 'mitee_dlkm is build-only'):
+            self.run_plan()
+
+    def test_imported_plan_rejects_mitee_before_copy(self):
+        for field, value in [('source', '/build/mitee-dlkm.ko'), ('name', 'mitee_dlkm'),
+                             ('destination', 'vendor_dlkm/lib/modules/mitee_dlkm.ko')]:
+            report = self.run_plan()
+            report['entries'][0][field] = value
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, 'mitee_dlkm is build-only'):
+                    stage_plan(report, Path(tmp) / 'stage')
+
     def audio_fixture(self, variant):
         names = ['machine_dlkm', 'tfa98xx_dlkm'] if variant == 'tfa' else [
             'machine_dlkm', 'sia91xx_dlkm', 'sia91xx_tuning_dlkm']

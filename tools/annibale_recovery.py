@@ -7,7 +7,7 @@ import shutil
 
 from annibale_ramdisk import require
 from annibale_recovery_handoff import RAMDISK, RECOVERY_AUDIO, recovery_modules, recovery_options
-from plan_annibale_modules import PARTITIONS, module_name, softdeps
+from plan_annibale_modules import PARTITIONS, check_loadable_entries, module_name, softdeps
 from prepare_annibale_oss_policy import PROFILE
 
 
@@ -102,6 +102,7 @@ def closure(plan, roots):
 
 def selection(plan, touch):
     require(plan.get('oss_profile') == PROFILE and type(touch) is bool, 'expected an OSS recovery plan')
+    check_loadable_entries(plan['entries'])
     entries = closure(plan, BASE + (TOUCH if touch else ()))
     names = [e['name'] for e in entries]
     require(not DEFERRED.intersection(names),

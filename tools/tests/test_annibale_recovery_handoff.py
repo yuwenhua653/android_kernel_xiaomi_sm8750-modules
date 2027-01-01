@@ -65,6 +65,25 @@ all:
         self.generate()
         self.assertEqual(self.make().stdout, run.stdout)
 
+    def test_build_only_module_rejected_in_both_handoffs_and_charger_lists(self):
+        for recovery in (True, False):
+            if not recovery:
+                (self.root / 'modules.load.recovery').unlink()
+            self.generate()
+            for prefix in ('VENDOR_RAMDISK', 'VENDOR_KERNEL_RAMDISK'):
+                owner = 'BOARD_' + prefix + '_CHARGER_KERNEL_MODULES_LOAD='
+                self.assertEqual(self.make(owner + 'dir/gcc-sun.ko').returncode, 0)
+                for name in ('dir/mitee_dlkm.ko', 'mitee-dlkm', 'mitee-dlkm.ko', 'mitee_dlkm'):
+                    run = self.make(owner + 'gcc-sun.ko ' + name)
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn('build-only mitee_dlkm', run.stderr)
+            for part in ('vendor_boot', 'vendor_dlkm', 'system_dlkm'):
+                dest = f'{part}/lib/modules/mitee-dlkm.ko'
+                self.entries.append({'partition': part, 'destination': dest})
+                with self.assertRaisesRegex(ValueError, 'mitee_dlkm is build-only'):
+                    self.generate()
+                self.entries.pop()
+
     def add_touch(self):
         for name in TOUCH_MODULES:
             rel = 'vendor_dlkm/lib/modules/' + name

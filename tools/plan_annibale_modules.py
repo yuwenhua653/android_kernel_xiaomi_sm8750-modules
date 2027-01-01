@@ -200,7 +200,20 @@ def resolve(verification, policy, builtins):
                            'Module signing, GKI policy, runtime CFI/BTF and hardware']}
 
 
+def check_loadable_entries(entries):
+    """Check imported plans too, including handoffs which retain only destinations."""
+    for entry in entries:
+        names = [Path(entry['destination']).name]
+        if 'source' in entry:
+            names.append(Path(entry['source']).name)
+        if 'name' in entry:
+            names.append(entry['name'])
+        if any(n.removesuffix('.ko').replace('-', '_') == 'mitee_dlkm' for n in names):
+            raise ValueError('mitee_dlkm is build-only')
+
+
 def stage_plan(report, output):
+    check_loadable_entries(report['entries'])
     output = output.absolute()
     if output.exists() or output.is_symlink():
         raise ValueError('stage destination must not exist')

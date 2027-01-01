@@ -5,7 +5,7 @@ from pathlib import Path
 
 from annibale_ramdisk import require
 from check_annibale_rom_paths import digest
-from plan_annibale_modules import PARTITIONS, module_name
+from plan_annibale_modules import PARTITIONS, check_loadable_entries, module_name
 from verify_annibale_modules import module_info
 
 
@@ -82,6 +82,7 @@ def check_recovery_options(stage, names):
 
 def recovery_modules(stage, entries, *, validation=None):
     """Return original basenames in first-stage recovery order, or () for normal only."""
+    check_loadable_entries(entries)
     root = stage / RAMDISK
     # This handoff generates no charger list. The product's separate Make
     # variables may request only normal first-stage modules.

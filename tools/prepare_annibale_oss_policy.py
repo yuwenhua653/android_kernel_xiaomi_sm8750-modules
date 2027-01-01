@@ -374,6 +374,10 @@ def check_early_softdeps(modules, owners):
 
 
 def check_oss_plan(policy, modules, owners, board, builtins=()):
+    # Legacy normal plans have no oss_profile. They can still resolve a
+    # hard or soft dependency against the full set of freshly built ELFs.
+    if 'mitee_dlkm' in owners or 'mitee_dlkm' in builtins:
+        raise ValueError('mitee_dlkm is build-only')
     if 'oss_profile' not in policy:
         if 'os4_services' in policy or 'system_connectivity' in policy:
             raise ValueError('OS4 services require a reviewed OSS profile')

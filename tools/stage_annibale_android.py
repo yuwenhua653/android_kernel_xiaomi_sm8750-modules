@@ -121,6 +121,11 @@ def write_make_example(output, plan):
         '# Set ANNIBALE_MODULE_STAGE to the generated directory, relative to the Android tree.',
         'ifeq ($(strip $(ANNIBALE_MODULE_STAGE)),)',
         '$(error ANNIBALE_MODULE_STAGE must name the qualified module stage)', 'endif',
+        '# A separate product charger list may be present even on normal-only stages.',
+        'ifneq ($(filter mitee_dlkm,$(subst -,_,$(basename $(notdir '
+        '$(BOARD_VENDOR_RAMDISK_CHARGER_KERNEL_MODULES_LOAD) '
+        '$(BOARD_VENDOR_KERNEL_RAMDISK_CHARGER_KERNEL_MODULES_LOAD))))),)',
+        '$(error Charger list requests build-only mitee_dlkm)', 'endif',
         '# Replace existing stock/prebuilt module owners; never append these lists.',
         '# Match external policy against this partition only. Normalize module names as libmodprobe does.',
         '_annibale_conflicts = $(filter !unreadable $(subst -,_,$(basename $(notdir $(1)))),'

@@ -52,6 +52,13 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(name=n), self.assertRaises(ValueError):
                 recovery.selection(test, False)
 
+    def test_mitee_cannot_enter_recovery_as_a_provider(self):
+        test = plan(['early'], ['mitee_dlkm', *recovery.BASE, *recovery.TOUCH],
+                    [('mitee_dlkm', 'msm_drm', 'hard')])
+        for touch in (True, False):
+            with self.subTest(touch=touch), self.assertRaisesRegex(ValueError, 'mitee_dlkm is build-only'):
+                recovery.selection(test, touch)
+
     def test_battery_readout_without_clients_that_wait_for_absent_voters(self):
         retained = {'mca_business_charger_comp', 'mca_business_battery_comp', 'mca_strategy_fg_comp',
                     'bq27z561', 'mca_connector_antiburn', 'mca_ibat_ocp_monitor', 'mca_vbat_ovp_monitor', 'bcl_soc'}
